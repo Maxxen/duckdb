@@ -435,6 +435,10 @@ struct LogicalType {
 	DUCKDB_API Value GetParameter(idx_t index) const;
 	//! The name of a parameter, empty if it has none (e.g. the child type of a LIST, the fields of an unnamed STRUCT)
 	DUCKDB_API const Identifier &GetParameterName(idx_t index) const;
+	//! All type parameters. TODO: Make this return a reference instead.
+	DUCKDB_API child_list_t<Value> GetParameters() const;
+	//! Get the name of this type. TODO: make this return a reference instead
+	DUCKDB_API Identifier GetName() const;
 
 	//! Copies type info, keeping immortal and enum infos shared.
 	LogicalType Copy() const;

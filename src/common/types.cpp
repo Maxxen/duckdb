@@ -413,6 +413,23 @@ const Identifier &LogicalType::GetParameterName(idx_t index) const {
 	}
 }
 
+child_list_t<Value> LogicalType::GetParameters() const {
+	auto param_count = GetParameterCount();
+	child_list_t<Value> params;
+	params.reserve(param_count);
+	for (idx_t i = 0; i < param_count; i++) {
+		params.emplace_back(GetParameterName(i), GetParameter(i));
+	}
+	return params;
+}
+
+Identifier LogicalType::GetName() const {
+	if (HasAlias()) {
+		return Identifier(GetAlias());
+	}
+	return Identifier(LogicalTypeIdToString(id()));
+}
+
 bool LogicalType::HasParameters() const {
 	auto info_type = type_info_.get().type;
 	switch (id()) {

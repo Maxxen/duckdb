@@ -30,7 +30,7 @@ public:
 	}
 	//! The type of the given name, constructed from the arguments. Without a ClientContext only the built-in types
 	//! are found. Returns INVALID if there is no type of that name
-	LogicalType Construct(const Identifier &name, vector<TypeArgument> arguments);
+	LogicalType Construct(const Identifier &name, const vector<TypeArgument> &arguments);
 
 private:
 	struct Entry {

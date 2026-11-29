@@ -83,7 +83,7 @@ static hash_t HashArgument(const TypeArgument &argument) {
 	return CombineOrdered(hash, Hash<uint8_t>(static_cast<uint8_t>(value.type().id())));
 }
 
-LogicalType TypeCache::Construct(const Identifier &name, vector<TypeArgument> arguments) {
+LogicalType TypeCache::Construct(const Identifier &name, const vector<TypeArgument> &arguments) {
 	hash_t hash = name.Hash();
 	for (auto &argument : arguments) {
 		hash = CombineOrdered(hash, HashArgument(argument));
@@ -119,7 +119,7 @@ LogicalType TypeCache::Construct(const Identifier &name, vector<TypeArgument> ar
 		type = DefaultTypeGenerator::TryDefaultBind(name.GetIdentifierName(), parameters);
 	}
 	if (type.id() != LogicalTypeId::INVALID) {
-		entries[hash].push_back(Entry {name, std::move(arguments), type});
+		entries[hash].push_back(Entry {name, arguments, type});
 	}
 	return type;
 }

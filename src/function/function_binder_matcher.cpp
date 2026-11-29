@@ -1080,6 +1080,272 @@ Result<FunctionBinding, MatchFailure> OverloadMatcher::Match() const {
 	return std::move(binding);
 }
 
+
+struct Argument {
+
+	static Argument Default(idx_t param, LogicalType type) {
+		return { param, std::move(type)};
+	}
+	static Argument Regular(idx_t param, idx_t arg, LogicalType type) {
+		return { param, arg, std::move(type)};
+	}
+
+	bool IsDefaultArgument() const { return !arg; }
+	idx_t GetParameter() const { return param; }
+	optional<idx_t> GetArgument() const { return arg; }
+	const LogicalType &GetType() const { return type; }
+
+private:
+	Argument(idx_t param, LogicalType type) : param(param), type(std::move(type)) {}
+	Argument(idx_t param, idx_t arg, LogicalType type) : param(param), arg(arg), type(std::move(type)) {}
+
+	idx_t param;
+	optional<idx_t> arg;
+	LogicalType type;
+};
+
+struct Layout {
+	vector<Argument> args;
+	idx_t positional_args;
+	vector<Identifier> named_args;
+};
+
+static optional<Layout> GetLayout(const FunctionSignature &sig, const FunctionCallArguments &call) {
+
+	return {};
+}
+
+struct VariableBindings {
+
+	identifier_map_t<vector<Value>> values;
+	identifier_map_t<vector<LogicalType>> types;
+
+	void RegisterValue(const Identifier &name) {
+		values.emplace(name, vector<Value>());
+	}
+	void RegisterType(const Identifier &name) {
+		types.emplace(name, vector<LogicalType>());
+	}
+
+	bool IsTypeVariable(const Identifier &name) const {
+		return types.find(name) != types.end();
+	}
+
+	void AddValue(const Identifier &ident, const Value &value) {
+		// Only add bindings if the variable has been registered
+		if (const auto it = values.find(ident); it != values.end()) {
+			it->second.push_back(value);
+		}
+	}
+	void AddType(const Identifier &ident, const LogicalType &type) {
+		// Only add bindings if the variable has been registered
+		if (const auto it = types.find(ident); it != types.end()) {
+			it->second.push_back(type);
+		}
+	}
+};
+
+// returns false if a variable is undetermined or its candidates conflict
+static bool UnifyTypes(const TypeCache &cache, const VariableBindings &bindings, identifier_map_t<Value> &results) {
+	for (auto &[name, binding] : bindings.types) {
+		if (binding.empty()) {
+			return false;
+		}
+		// Try to fold the candidates into the common supertype
+		LogicalType resolved = LogicalType::SQLNULL;
+		for (auto &candidate : binding) {
+			LogicalType result;
+			if (!LogicalType::TryGetMaxLogicalType(cache.GetContext(), resolved, candidate, result, nullptr, PromotionPolicy::NormalizeLiterals(false))) {
+				return false;
+			}
+			resolved = std::move(result);
+		}
+		results[name] = Value::TYPE(LogicalType::NormalizeType(resolved));
+	}
+	return true;
+}
+
+// returns false if a variable is undetermined or its candidates conflict
+static bool UnifyVariables(const VariableBindings &bindings, identifier_map_t<Value> &results) {
+	for (auto &[name, binding] : bindings.values) {
+		if (binding.empty()) {
+			return false;
+		}
+		optional_ptr<const Value> found;
+		bool is_unresolved = false;
+		for (auto &candidate : binding) {
+			if (candidate.IsNull()) {
+				is_unresolved = is_unresolved || candidate.type().id() == LogicalTypeId::UNKNOWN;
+				continue;
+			}
+			if (!found) {
+				found = candidate;
+			} else if (!Value::NotDistinctFrom(*found, candidate)) {
+				return false;
+			}
+		}
+		if (!found && is_unresolved) {
+			// Only an unresolved parameter says the value
+			throw ParameterNotResolvedException();
+		}
+		results[name] = found ? *found : Value();
+	}
+	return true;
+}
+
+//! "type" is SQLNULL or UNKNOWN: every variable in the pattern takes it
+static void PoisonPatternBindings(const TypeName &pat, const LogicalType &type, VariableBindings &bindings) {
+	D_ASSERT(IsUntyped(type));
+
+	// Only the kind the name is registered as is added
+	bindings.AddType(pat.GetName(), type);
+	bindings.AddValue(pat.GetName(), Value(type));
+
+	for (auto &part : pat.GetArguments()) {
+		if (part.IsType()) {
+			PoisonPatternBindings(part.GetType(), type, bindings);
+		}
+	}
+}
+
+//! Collect what the argument says the variables of the pattern are. Never rejects: a variable that nothing is
+//! said about fails in unification, anything else in the cast to the constructed parameter type
+static void CollectPatternBindings(const TypeName &pat, const Value &arg, VariableBindings &bindings) {
+
+	if (IsUntyped(arg.type())) {
+		// An untyped value can stand for a type or a value
+		PoisonPatternBindings(pat, arg.type(), bindings);
+		return;
+	}
+
+	if (arg.type().id() != LogicalTypeId::TYPE) {
+		// A value only says something to a value variable
+		bindings.AddValue(pat.GetName(), arg);
+		return;
+	}
+
+	const auto typ = TypeValue::GetType(arg);
+
+	if (IsUntyped(typ)) {
+		PoisonPatternBindings(pat, typ, bindings);
+		return;
+	}
+
+	if (!pat.HasArguments() && bindings.IsTypeVariable(pat.GetName())) {
+		bindings.AddType(pat.GetName(), typ);
+		return;
+	}
+
+	auto &pat_parts = pat.GetArguments();
+
+	// TODO: coerce to the type family of the pattern first
+	if (pat.GetName() != typ.GetName() || pat_parts.size() != typ.GetParameterCount()) {
+		// A type of another kind has no parts to pair, the cast decides
+		return;
+	}
+
+	// TODO: Also pass by name...?
+	for (idx_t part_idx = 0; part_idx < pat_parts.size(); part_idx++) {
+		const auto &pat_part = pat_parts[part_idx];
+		if (pat_part.IsType()) {
+			CollectPatternBindings(pat_part.GetType(), typ.GetParameter(part_idx), bindings);
+		}
+	}
+}
+
+static optional<Value> SubstitutePattern(const TypeName &pat, TypeCache &cache,
+	identifier_map_t<Value> &variables) {
+
+	if (const auto it = variables.find(pat.GetName()); it != variables.end()) {
+		// Is a bound variable, return!
+		return it->second;
+	}
+
+	vector<TypeArgument> arguments;
+	for (auto &part : pat.GetArguments()) {
+		if (part.IsType()) {
+			auto bound_part = SubstitutePattern(part.GetType(), cache, variables);
+			if (!bound_part) {
+				// Fail!
+				return {};
+			}
+			arguments.emplace_back(part.GetLabel().GetIdentifierName(), *bound_part);
+		} else {
+			// Must be a literal
+			arguments.emplace_back(part.GetLabel().GetIdentifierName(), part.GetLiteral().ToValue());
+		}
+	}
+
+	// Make the type!
+	auto result = cache.Construct(pat.GetName(), arguments);
+	if (result.id() == LogicalTypeId::INVALID) {
+		return {};
+	}
+	return Value::TYPE(result);
+}
+
+static bool Bind(TypeCache &cache, const FunctionSignature &sig, const FunctionCallArguments &call) {
+
+	auto layout = GetLayout(sig, call);
+	if (!layout) {
+		// err
+	}
+
+	// Initialize all variables
+	VariableBindings bindings;
+	for (auto &var : sig.GetVariables()) {
+		if (var.IsValue()) {
+			bindings.RegisterValue(var.GetName());
+		} else {
+			bindings.RegisterType(var.GetName());
+		}
+	}
+
+	// Step 1: Collect variables
+	for (auto &arg : layout->args) {
+		auto &param = sig.GetParameter(arg.GetParameter());
+
+		const auto &pat = param.GetTypeName();
+		const auto &typ = arg.GetType();
+
+		// Otherwise, match the type against the pattern and bind the variables
+		CollectPatternBindings(pat, Value::TYPE(typ), bindings);
+	}
+
+	// Step 2: Now resolve the final variables
+	identifier_map_t<Value> variables;
+	if (!UnifyTypes(cache, bindings, variables) || !UnifyVariables(bindings, variables)) {
+		return false;
+	}
+
+	// Step 3: Construct the final types from the patterns and variables
+	vector<LogicalType> results;
+	for (auto &arg : layout->args) {
+		auto &param = sig.GetParameter(arg.GetParameter());
+		auto resolved = SubstitutePattern(param.GetTypeName(), cache, variables);
+
+		if (!resolved) {
+			// Failed to construct the pattern!
+			// TODO! throw!
+		}
+
+		if (resolved->type().id() != LogicalTypeId::TYPE) {
+			// TODO! throw! (this pattern did not resolve to a type)
+		}
+		auto param_type = TypeValue::GetType(*resolved);
+
+		auto cost = ImplicitCastCost(cache.GetContext(), arg.GetType(), param_type);
+		if (!cost) {
+			// Failed to cast!
+			// TODO: throw!
+		}
+
+		results.push_back(param_type);
+	}
+
+	return results;
+}
+
 Result<FunctionBinding, FunctionMismatch>
 FunctionBinder::MatchOverload(TypeCache &cache, idx_t overload, shared_ptr<const SimpleFunction> function,
                               const FunctionCallArguments &call, bool explicit_casts,
