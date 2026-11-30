@@ -217,7 +217,7 @@ TEST_CASE("Selecting a function deduces the templates of the overload", "[api][f
 		undetermined.AddFunction(ScalarFunction("u", std::move(sig), NoopExec));
 		selection = FunctionBinder::SelectFunction(*con.context, undetermined, {LogicalType::INTEGER});
 		REQUIRE(selection.IsSuccess());
-		REQUIRE(selection.GetBinding().variables.GetType("T") == LogicalType::SQLNULL);
+		REQUIRE(selection.GetBinding().GetVariableType("T") == LogicalType::SQLNULL);
 		REQUIRE(ReturnTypeOf(con, selection.GetBinding()) == LogicalType::SQLNULL);
 	});
 }
@@ -247,8 +247,8 @@ TEST_CASE("A struct parameter of type variables takes the fields of a struct by 
 		const auto reordered = LogicalType::STRUCT({{"b", LogicalType::VARCHAR}, {"a", LogicalType::INTEGER}});
 		selection = FunctionBinder::SelectFunction(*con.context, set, {reordered});
 		REQUIRE(selection.IsSuccess());
-		REQUIRE(selection.GetBinding().variables.GetType("T") == LogicalType::INTEGER);
-		REQUIRE(selection.GetBinding().variables.GetType("U") == LogicalType::VARCHAR);
+		REQUIRE(selection.GetBinding().GetVariableType("T") == LogicalType::INTEGER);
+		REQUIRE(selection.GetBinding().GetVariableType("U") == LogicalType::VARCHAR);
 		REQUIRE(selection.GetBinding().layout.arguments[0].type == declared);
 		REQUIRE(ReturnTypeOf(con, selection.GetBinding()) == LogicalType::VARCHAR);
 
@@ -282,7 +282,7 @@ TEST_CASE("Selecting a function determines the value variables of the overload",
 		REQUIRE(selection.IsSuccess());
 		REQUIRE(selection.GetBinding().layout.arguments[0].type == LogicalType::BIGINT);
 		REQUIRE(ReturnTypeOf(con, selection.GetBinding()) == LogicalType::ARRAY(LogicalType::DOUBLE, 3));
-		REQUIRE(selection.GetBinding().variables.GetValue("N") == Value::BIGINT(3));
+		REQUIRE(selection.GetBinding().GetVariableValue("N") == Value::BIGINT(3));
 
 		// any constant expression does, an argument that is not constant does not match
 		vector<unique_ptr<Expression>> arguments;
@@ -310,8 +310,8 @@ TEST_CASE("Selecting a function determines the value variables of the overload",
 		REQUIRE(selection.IsSuccess());
 		REQUIRE(selection.GetBinding().layout.arguments[0].type == bigint_array);
 		REQUIRE(ReturnTypeOf(con, selection.GetBinding()) == bigint_array);
-		REQUIRE(selection.GetBinding().variables.GetType("T") == LogicalType::BIGINT);
-		REQUIRE(selection.GetBinding().variables.GetValue("N") == Value::BIGINT(3));
+		REQUIRE(selection.GetBinding().GetVariableType("T") == LogicalType::BIGINT);
+		REQUIRE(selection.GetBinding().GetVariableValue("N") == Value::BIGINT(3));
 
 		// arguments that determine different values do not match the overload
 		selection = FunctionBinder::SelectFunction(*con.context, same,
@@ -326,19 +326,19 @@ TEST_CASE("Selecting a function determines the value variables of the overload",
 		const auto bigint_list = LogicalType::LIST(LogicalType::BIGINT);
 		selection = FunctionBinder::SelectFunction(*con.context, same, {int_array, bigint_list});
 		REQUIRE(selection.IsSuccess());
-		REQUIRE(selection.GetBinding().variables.GetType("T") == LogicalType::BIGINT);
+		REQUIRE(selection.GetBinding().GetVariableType("T") == LogicalType::BIGINT);
 		REQUIRE(selection.GetBinding().layout.arguments[1].type == bigint_array);
 
 		// an argument that says nothing leaves the value to the other arguments
 		selection = FunctionBinder::SelectFunction(*con.context, same, {LogicalType::SQLNULL, int_array});
 		REQUIRE(selection.IsSuccess());
-		REQUIRE(selection.GetBinding().variables.GetValue("N") == Value::BIGINT(3));
+		REQUIRE(selection.GetBinding().GetVariableValue("N") == Value::BIGINT(3));
 		REQUIRE(selection.GetBinding().layout.arguments[0].type == int_array);
 		// if none of them says it the overload still matches, by its arguments: the return type that uses it cannot
 		// be made, which is an error of the call
 		selection = FunctionBinder::SelectFunction(*con.context, same, {LogicalType::SQLNULL, LogicalType::SQLNULL});
 		REQUIRE(selection.IsSuccess());
-		REQUIRE(selection.GetBinding().variables.GetValue("N").IsNull());
+		REQUIRE(selection.GetBinding().GetVariableValue("N").IsNull());
 		REQUIRE_THROWS_WITH(ReturnTypeOf(con, selection.GetBinding()), Catch::Contains("cannot be NULL"));
 
 		// rescaled<W: INTEGER, S: INTEGER>(x DECIMAL(W, S)) -> DECIMAL(W, S): also of the decimal a number is passed as
@@ -379,7 +379,7 @@ TEST_CASE("A value the type of a parameter declares is the one an argument of it
 		auto selection = FunctionBinder::SelectFunction(*con.context, integral, {LogicalType::DECIMAL(18, 0)});
 		REQUIRE(selection.IsSuccess());
 		REQUIRE(selection.GetBinding().layout.arguments[0].type == LogicalType::DECIMAL(18, 0));
-		REQUIRE(selection.GetBinding().variables.GetValue("W") == Value::BIGINT(18));
+		REQUIRE(selection.GetBinding().GetVariableValue("W") == Value::BIGINT(18));
 		// one of another scale is not passed as one of it
 		selection = FunctionBinder::SelectFunction(*con.context, integral, {LogicalType::DECIMAL(18, 3)});
 		REQUIRE(GetMismatches(selection)[0].GetType() == FunctionMismatch::Type::INCOMPATIBLE_ARGUMENT);
@@ -723,6 +723,7 @@ TEST_CASE("Overloads that match at the same cost are selected by how specific th
 					}
 					continue;
 				}
+				INFO((selection.IsSuccess() ? string() : GetErrorMessage(selection)));
 				CHECK(selection.IsSuccess());
 				if (selection.IsSuccess()) {
 					const auto index = selection.GetBinding().GetOverloadIndex();
@@ -741,14 +742,10 @@ struct RankCase {
 	FunctionRank rank;
 };
 
-static FunctionRank MakeRank(idx_t unconstrained_arguments, idx_t cast_cost, idx_t variable_parameters,
-                             idx_t declared_structure, idx_t declared_values) {
+static FunctionRank MakeRank(idx_t generality, idx_t cast_cost) {
 	FunctionRank rank;
-	rank.unconstrained_arguments = unconstrained_arguments;
+	rank.generality = generality;
 	rank.cast_cost = cast_cost;
-	rank.variable_parameters = variable_parameters;
-	rank.declared_structure = declared_structure;
-	rank.declared_values = declared_values;
 	return rank;
 }
 
@@ -790,77 +787,58 @@ TEST_CASE("A call matches an overload at the rank the rules count", "[api][funct
 		    {"a declared type that is the type of the argument",
 		     GetSelectionSignature({LogicalType::INTEGER}),
 		     {integer},
-		     MakeRank(0, 0, 0, 0, 0)},
-		    {"rule 2: T, an integer", GetSelectionSignature({t}), {integer}, MakeRank(1, 0, 1, 0, 0)},
-		    {"rule 2 and 3: T, a NULL is not counted and costs 110 as itself",
-		     GetSelectionSignature({t}),
-		     {null},
-		     MakeRank(0, 110, 1, 0, 0)},
-		    {"rule 3: T and T, a NULL costs the cast to the type the integer says",
+		     MakeRank(0, 0)},
+		    {"T, an integer", GetSelectionSignature({t}), {integer}, MakeRank(1, 0)},
+		    {"T, a list counts the list and its element", GetSelectionSignature({t}), {integers}, MakeRank(2, 0)},
+		    {"T[], a list counts its element", GetSelectionSignature({t_list}), {integers}, MakeRank(1, 0)},
+		    {"ANY, a list counts like T", GetSelectionSignature({TypePattern(LogicalType::ANY)}), {integers}, MakeRank(2, 0)},
+		    {"T, the type of a NULL counts nothing and costs 110 as itself", GetSelectionSignature({t}), {null}, MakeRank(0, 110)},
+		    {"T and T, a NULL costs the cast to the type the integer says",
 		     GetSelectionSignature({t, t}),
 		     {integer, null},
-		     MakeRank(1, 102, 2, 0, 0)},
-		    {"rule 3: T[], a NULL costs the cast to a list of NULL",
-		     GetSelectionSignature({t_list}),
-		     {null},
-		     MakeRank(0, 160, 1, 2, 0)},
-		    {"rule 3: FLOAT[N], a NULL is passed as it is and costs the cast to the type the parameter names",
+		     MakeRank(2, 102)},
+		    {"T[], a NULL costs the cast to a list of NULL", GetSelectionSignature({t_list}), {null}, MakeRank(0, 160)},
+		    {"FLOAT[N], a NULL is passed as it is and costs the cast to the type the parameter names",
 		     GetSelectionSignature({float_n}),
 		     {null},
-		     MakeRank(0, 161, 0, 0, 1)},
-		    {"rule 3: T and T, an integer costs the cast to the type it is passed as",
+		     MakeRank(1, 161)},
+		    {"T and T, an integer costs the cast to the type it is passed as",
 		     GetSelectionSignature({t, t}),
 		     {integer, LogicalType::BIGINT},
-		     MakeRank(2, 101, 2, 0, 0)},
-		    {"rule 3: T and T, a BOOLEAN is cast explicitly to INTEGER and costs nothing",
+		     MakeRank(2, 101)},
+		    {"T and T, a BOOLEAN is cast explicitly to INTEGER and costs nothing",
 		     GetSelectionSignature({t, t}),
 		     {LogicalType::BOOLEAN, integer},
-		     MakeRank(2, 0, 2, 0, 0)},
-		    {"rule 3: T[] and T, a list costs the cast to the list it is passed as",
+		     MakeRank(2, 0)},
+		    {"T[] and T, a list costs the cast to the list it is passed as",
 		     GetSelectionSignature({t_list, t}),
 		     {integers, LogicalType::BIGINT},
-		     MakeRank(2, 100, 2, 2, 0)},
-		    {"rule 3: T[] and T, a string literal costs 20",
+		     MakeRank(2, 100)},
+		    {"T[] and T, a string literal costs 20",
 		     GetSelectionSignature({t_list, t}),
 		     {string_literal, integer},
-		     MakeRank(2, 20, 2, 2, 0)},
-		    {"rule 3: T[] and T, a VARIANT is deferred and costs the cast to the list",
+		     MakeRank(2, 20)},
+		    {"T[] and T, a VARIANT is deferred and costs the cast to the list",
 		     GetSelectionSignature({t_list, t}),
 		     {LogicalType::VARIANT(), integer},
-		     MakeRank(2, 160, 2, 2, 0)},
-		    {"rule 4: T IS STRUCT, a struct", GetSelectionSignature({t_struct}), {a_struct}, MakeRank(0, 0, 1, 1, 0)},
-		    {"rule 5: T[], a list", GetSelectionSignature({t_list}), {integers}, MakeRank(1, 0, 1, 2, 0)},
-		    {"rule 5: MAP(VARCHAR, T), a map",
-		     GetSelectionSignature({map_varchar_t}),
-		     {a_map},
-		     MakeRank(1, 0, 1, 4, 0)},
-		    {"rule 5: T and T[], an integer and a list",
-		     GetSelectionSignature({t, t_list}),
-		     {integer, integers},
-		     MakeRank(2, 0, 2, 2, 0)},
-		    {"rule 5 and 6: T[3], an array", GetSelectionSignature({t_3}), {floats_3}, MakeRank(1, 0, 1, 2, 2)},
-		    {"rule 6: DECIMAL(W, S), a decimal",
+		     MakeRank(2, 160)},
+		    {"T IS STRUCT, a struct counts like T", GetSelectionSignature({t_struct}), {a_struct}, MakeRank(2, 0)},
+		    {"MAP(VARCHAR, T), a map", GetSelectionSignature({map_varchar_t}), {a_map}, MakeRank(1, 0)},
+		    {"T and T[], an integer and a list", GetSelectionSignature({t, t_list}), {integer, integers}, MakeRank(2, 0)},
+		    {"T[3], an array", GetSelectionSignature({t_3}), {floats_3}, MakeRank(1, 0)},
+		    {"DECIMAL(W, S), a value variable counts 1",
 		     GetSelectionSignature({decimal_ws}),
 		     {LogicalType::DECIMAL(18, 3)},
-		     MakeRank(0, 0, 0, 0, 2)},
-		    {"rule 6: DECIMAL(W, 0), a decimal",
-		     GetSelectionSignature({decimal_w0}),
-		     {LogicalType::DECIMAL(18, 0)},
-		     MakeRank(0, 0, 0, 0, 3)},
-		    {"rule 6: DECIMAL(18, 3), a decimal",
+		     MakeRank(2, 0)},
+		    {"DECIMAL(W, 0), a decimal", GetSelectionSignature({decimal_w0}), {LogicalType::DECIMAL(18, 0)}, MakeRank(1, 0)},
+		    {"DECIMAL(18, 3), a decimal",
 		     GetSelectionSignature({decimal_18_3}),
 		     {LogicalType::DECIMAL(18, 3)},
-		     MakeRank(0, 0, 0, 0, 4)},
-		    {"rule 6: FLOAT[N], an array", GetSelectionSignature({float_n}), {floats_3}, MakeRank(0, 0, 0, 0, 1)},
-		    {"rule 6: GEOMETRY(C), a geometry of a CRS",
-		     GetSelectionSignature({geometry_c}),
-		     {crs},
-		     MakeRank(0, 0, 0, 0, 1)},
-		    {"rules 4 to 6: *args T, once for every argument",
-		     variadic,
-		     {integer, integer, integer},
-		     MakeRank(3, 0, 3, 0, 0)},
-		    {"rules 4 to 6: not for a default", defaulted, {integer}, MakeRank(0, 0, 0, 0, 0)},
+		     MakeRank(0, 0)},
+		    {"FLOAT[N], an array", GetSelectionSignature({float_n}), {floats_3}, MakeRank(1, 0)},
+		    {"GEOMETRY(C), a geometry of a CRS", GetSelectionSignature({geometry_c}), {crs}, MakeRank(1, 0)},
+		    {"*args T, once for every argument", variadic, {integer, integer, integer}, MakeRank(3, 0)},
+		    {"not for a default", defaulted, {integer}, MakeRank(0, 0)},
 		    {"an unresolved parameter ranks nothing",
 		     GetSelectionSignature({t_list, t}),
 		     {unknown, integer},
@@ -878,16 +856,13 @@ TEST_CASE("A call matches an overload at the rank the rules count", "[api][funct
 			}
 			auto &rank = selection.GetBinding().rank;
 			CHECK(rank.legacy_casts == test.rank.legacy_casts);
-			CHECK(rank.unconstrained_arguments == test.rank.unconstrained_arguments);
+			CHECK(rank.generality == test.rank.generality);
 			CHECK(rank.cast_cost == test.rank.cast_cost);
-			CHECK(rank.variable_parameters == test.rank.variable_parameters);
-			CHECK(rank.declared_structure == test.rank.declared_structure);
-			CHECK(rank.declared_values == test.rank.declared_values);
 		}
 	});
 }
 
-TEST_CASE("The rules of the rank decide between overloads in their order", "[api][function_binding]") {
+TEST_CASE("The numbers of the rank decide between overloads in their order", "[api][function_binding]") {
 	DuckDB db(nullptr);
 	Connection con(db);
 	const auto t = TypePattern::VARIABLE("T");
@@ -917,36 +892,36 @@ TEST_CASE("The rules of the rank decide between overloads in their order", "[api
 		const auto a_map = LogicalType::MAP(LogicalType::VARCHAR, LogicalType::INTEGER);
 
 		const vector<SelectionCase> cases {
-		    {"rule 2: INTEGER over T, an integer", {{LogicalType::INTEGER}, {t}}, {integer}, 0},
-		    {"rule 2 before rule 3: BIGINT with a cast over T without one, an integer",
+		    {"generality: INTEGER over T, an integer", {{LogicalType::INTEGER}, {t}}, {integer}, 0},
+		    {"generality before cast cost: BIGINT with a cast over T without one, an integer",
 		     {{LogicalType::BIGINT}, {t}},
 		     {integer},
 		     0},
-		    {"rule 3: BIGINT over DOUBLE, an integer", {{LogicalType::BIGINT}, {LogicalType::DOUBLE}}, {integer}, 0},
-		    {"rule 3: INTEGER over T, NULL", {{LogicalType::INTEGER}, {t}}, {null}, 0},
-		    {"rule 3: GEOMETRY(C) over GEOGRAPHY(C), NULL is passed as it is",
+		    {"generality before cast cost: DOUBLE with a cast over T IS DECIMAL without one, a decimal",
+		     {{t_decimal}, {LogicalType::DOUBLE}},
+		     {decimal},
+		     1},
+		    {"generality: STRUCT(a INTEGER) over T IS STRUCT, the struct", {{struct_a}, {t_struct}}, {a_struct}, 0},
+		    {"generality: T[] over T, a list", {{t_list}, {t}}, {integers}, 0},
+		    {"generality: T[] over ANY, a list", {{t_list}, {any}}, {integers}, 0},
+		    {"generality before cast cost: T[] over ANY, an array is cast to a list", {{t_list}, {any}}, {integers_3}, 0},
+		    {"generality: MAP(VARCHAR, T) over MAP(U, T), a map", {{map_varchar_t}, {map_u_t}}, {a_map}, 0},
+		    {"generality: (T[], FLOAT[N]) and (T, FLOAT[3]) leave as much to their variables",
+		     {{t_list, float_n}, {t, float_3}},
+		     {integers, floats_3},
+		     optional_idx()},
+		    {"cast cost: BIGINT over DOUBLE, an integer", {{LogicalType::BIGINT}, {LogicalType::DOUBLE}}, {integer}, 0},
+		    {"cast cost: INTEGER over T, NULL", {{LogicalType::INTEGER}, {t}}, {null}, 0},
+		    {"cast cost: GEOMETRY(C) over GEOGRAPHY(C), NULL is passed as it is",
 		     {{geography_c}, {geometry_c}},
 		     {null},
 		     1},
-		    {"rule 3 before rule 4: T IS DECIMAL without a cast over DOUBLE with one, a decimal",
-		     {{t_decimal}, {LogicalType::DOUBLE}},
-		     {decimal},
-		     0},
-		    {"rule 3 before rule 5: ANY over T[], an array is cast to a list", {{t_list}, {any}}, {integers_3}, 1},
-		    {"rule 4: STRUCT(a INTEGER) over T IS STRUCT, the struct", {{struct_a}, {t_struct}}, {a_struct}, 0},
-		    {"rule 5: T[] over T, a list", {{t_list}, {t}}, {integers}, 0},
-		    {"rule 5: T[] over ANY, a list", {{t_list}, {any}}, {integers}, 0},
-		    {"rule 5: MAP(VARCHAR, T) over MAP(U, T), a map", {{map_varchar_t}, {map_u_t}}, {a_map}, 0},
-		    {"rule 3: (T IS STRUCT, U) over (T[], T), NULL and an integer: a NULL costs less as itself than a list",
+		    {"cast cost: (T IS STRUCT, U) over (T[], T), NULL and an integer: a NULL costs less as itself than a list",
 		     {{t_list, t}, {t_struct, u}},
 		     {null, integer},
 		     1},
-		    {"rule 5 before rule 6: (T[], FLOAT[N]) over (T, FLOAT[3])",
-		     {{t_list, float_n}, {t, float_3}},
-		     {integers, floats_3},
-		     0},
-		    {"rule 6: T[3] over T[N], an array", {{t_3}, {t_n}}, {floats_3}, 0},
-		    {"rule 6: FLOAT[3] over FLOAT[N], an array", {{float_3}, {float_n}}, {floats_3}, 0},
+		    {"generality: T[3] over T[N], an array", {{t_3}, {t_n}}, {floats_3}, 0},
+		    {"generality: FLOAT[3] over FLOAT[N], an array", {{float_3}, {float_n}}, {floats_3}, 0},
 		};
 
 		for (auto &test : cases) {
@@ -959,6 +934,13 @@ TEST_CASE("The rules of the rank decide between overloads in their order", "[api
 				}
 				INFO(test.description << (reversed ? ", overloads in the opposite order" : ""));
 				auto selection = FunctionBinder::SelectFunction(*con.context, set, test.arguments);
+				INFO((selection.IsSuccess() ? string() : GetErrorMessage(selection)));
+				if (!test.selected.IsValid()) {
+					CHECK(!selection.IsSuccess());
+					CHECK((selection.IsSuccess() ||
+					       selection.GetError().GetType() == FunctionBindError::Type::AMBIGUOUS_MATCH));
+					continue;
+				}
 				CHECK(selection.IsSuccess());
 				if (selection.IsSuccess()) {
 					const auto index = selection.GetBinding().GetOverloadIndex();
@@ -977,14 +959,14 @@ TEST_CASE("A cast that only old_implicit_casting allows ranks behind every other
 
 	con.context->RunFunctionInTransaction([&]() {
 		const LogicalType integer = LogicalType::INTEGER;
-		// rule 1: the cast of an integer to VARCHAR is counted
+		// the cast of an integer to VARCHAR is counted
 		ScalarFunctionSet text("f");
 		text.AddFunction(ScalarFunction("f", GetSelectionSignature({LogicalType::VARCHAR}), NoopExec));
 		auto selection = FunctionBinder::SelectFunction(*con.context, text, {integer});
 		REQUIRE(selection.IsSuccess());
 		REQUIRE(selection.GetBinding().rank.legacy_casts == 1);
 
-		// rule 1 before rule 2: T over VARCHAR, in either order
+		// legacy casts before generality: T over VARCHAR, in either order
 		for (idx_t reversed = 0; reversed < 2; reversed++) {
 			ScalarFunctionSet set("f");
 			const TypePattern first = reversed ? t : TypePattern(LogicalType::VARCHAR);
@@ -1030,7 +1012,7 @@ TEST_CASE("An argument that is not an instance of the type of its parameter is d
 		auto selection = FunctionBinder::SelectFunction(*con.context, has_set, {variant, LogicalType::INTEGER});
 		REQUIRE(selection.IsSuccess());
 		REQUIRE(selection.GetBinding().layout.arguments[0].type == integers);
-		REQUIRE(selection.GetBinding().variables.GetType("T") == LogicalType::INTEGER);
+		REQUIRE(selection.GetBinding().GetVariableType("T") == LogicalType::INTEGER);
 		selection = FunctionBinder::SelectFunction(*con.context, has_set, {string_literal, LogicalType::INTEGER});
 		REQUIRE(selection.IsSuccess());
 		REQUIRE(selection.GetBinding().layout.arguments[0].type == integers);
@@ -1048,7 +1030,7 @@ TEST_CASE("An argument that is not an instance of the type of its parameter is d
 		for (auto &other : {variant, string_literal}) {
 			selection = FunctionBinder::SelectFunction(*con.context, single_set, {other});
 			REQUIRE(selection.IsSuccess());
-			REQUIRE(selection.GetBinding().variables.GetType("T") == LogicalType::SQLNULL);
+			REQUIRE(selection.GetBinding().GetVariableType("T") == LogicalType::SQLNULL);
 			REQUIRE(selection.GetBinding().layout.arguments[0].type == LogicalType::LIST(LogicalType::SQLNULL));
 		}
 		selection = FunctionBinder::SelectFunction(*con.context, single_set, {LogicalType::DATE});
@@ -1060,7 +1042,7 @@ TEST_CASE("An argument that is not an instance of the type of its parameter is d
 		// also where only the argument could say the variable
 		selection = FunctionBinder::SelectFunction(*con.context, wrapped_set, {variant, LogicalType::INTEGER});
 		REQUIRE(selection.IsSuccess());
-		REQUIRE(selection.GetBinding().variables.GetType("U") == LogicalType::SQLNULL);
+		REQUIRE(selection.GetBinding().GetVariableType("U") == LogicalType::SQLNULL);
 		REQUIRE(selection.GetBinding().layout.arguments[0].type == LogicalType::LIST(LogicalType::SQLNULL));
 
 		// nor to a type variable by itself: the VARIANT is not passed as the decimal the other argument is
@@ -1111,7 +1093,7 @@ TEST_CASE("A type of another kind than the type of its parameter says nothing ab
 		REQUIRE(GetMismatches(selection)[0].Cast<FunctionMismatch::IncompatibleArgument>().argument == 0);
 		// the variable is what the other argument says, not the type of the keys
 		auto binding = FunctionBinder::MatchFunction(*con.context, has, {int_varchar_map, LogicalType::DATE});
-		REQUIRE(binding.variables.GetType("T") == LogicalType::DATE);
+		REQUIRE(binding.GetVariableType("T") == LogicalType::DATE);
 		REQUIRE(binding.layout.arguments[0].type == LogicalType::LIST(LogicalType::DATE));
 		// and not determined if there is none
 		selection = FunctionBinder::SelectFunction(*con.context, single_set, {int_varchar_map});
@@ -1125,17 +1107,17 @@ TEST_CASE("A type of another kind than the type of its parameter says nothing ab
 		// a list and an array are of one kind: the elements of one say what the elements of the other are
 		selection = FunctionBinder::SelectFunction(*con.context, has_set, {floats_3, LogicalType::DOUBLE});
 		REQUIRE(selection.IsSuccess());
-		REQUIRE(selection.GetBinding().variables.GetType("T") == LogicalType::DOUBLE);
+		REQUIRE(selection.GetBinding().GetVariableType("T") == LogicalType::DOUBLE);
 		REQUIRE(selection.GetBinding().layout.arguments[0].type == doubles);
 		selection = FunctionBinder::SelectFunction(*con.context, dot_set, {doubles, floats_3});
 		REQUIRE(selection.IsSuccess());
-		REQUIRE(selection.GetBinding().variables.GetType("T") == LogicalType::DOUBLE);
+		REQUIRE(selection.GetBinding().GetVariableType("T") == LogicalType::DOUBLE);
 		REQUIRE(selection.GetBinding().layout.arguments[0].type == LogicalType::ARRAY(LogicalType::DOUBLE, 3));
 		// and so are a struct with and without names
 		selection = FunctionBinder::SelectFunction(*con.context, entries_set, {LogicalType::LIST(entry)});
 		REQUIRE(selection.IsSuccess());
-		REQUIRE(selection.GetBinding().variables.GetType("T") == LogicalType::INTEGER);
-		REQUIRE(selection.GetBinding().variables.GetType("U") == LogicalType::VARCHAR);
+		REQUIRE(selection.GetBinding().GetVariableType("T") == LogicalType::INTEGER);
+		REQUIRE(selection.GetBinding().GetVariableType("U") == LogicalType::VARCHAR);
 		// the whole of a type is paired: a tuple of three is not the tuple of its first two types
 		const auto triple =
 		    LogicalType::TUPLE(vector<LogicalType> {LogicalType::INTEGER, LogicalType::VARCHAR, LogicalType::VARCHAR});
@@ -1305,12 +1287,12 @@ TEST_CASE("A constrained variable only stands for a type of its kind", "[api][fu
 		// types of the kind are promoted to the type the variable is
 		auto selection = FunctionBinder::SelectFunction(*con.context, both, {decimal, wider_decimal});
 		REQUIRE(selection.IsSuccess());
-		REQUIRE(selection.GetBinding().variables.GetType("TD") == LogicalType::DECIMAL(18, 3));
+		REQUIRE(selection.GetBinding().GetVariableType("TD") == LogicalType::DECIMAL(18, 3));
 		// a struct with and without names are of one kind
 		for (auto &type : {a_struct, a_tuple}) {
 			selection = FunctionBinder::SelectFunction(*con.context, record, {type});
 			REQUIRE(selection.IsSuccess());
-			REQUIRE(selection.GetBinding().variables.GetType("TS") == type);
+			REQUIRE(selection.GetBinding().GetVariableType("TS") == type);
 		}
 
 		// no type is converted to be of the kind: an integer is not a decimal, whatever the other argument is
@@ -1331,7 +1313,7 @@ TEST_CASE("A constrained variable only stands for a type of its kind", "[api][fu
 		selection = FunctionBinder::SelectFunction(*con.context, width, {LogicalType::INTEGER});
 		REQUIRE(selection.IsSuccess());
 		REQUIRE(selection.GetBinding().layout.arguments[0].type == LogicalType::DECIMAL(10, 0));
-		REQUIRE(selection.GetBinding().variables.GetValue("W") == Value::BIGINT(10));
+		REQUIRE(selection.GetBinding().GetVariableValue("W") == Value::BIGINT(10));
 	});
 }
 
@@ -1499,8 +1481,8 @@ TEST_CASE("A NULL that leaves a value variable unknown is passed as it is", "[ap
 		    FunctionBinder::SelectFunction(*con.context, distance, {LogicalType::SQLNULL, LogicalType::SQLNULL});
 		REQUIRE(selection.IsSuccess());
 		// the variable is a NULL of its values, which no type is made of
-		REQUIRE(selection.GetBinding().variables.GetValue("N").IsNull());
-		REQUIRE(selection.GetBinding().variables.GetValue("N").type() == LogicalType::BIGINT);
+		REQUIRE(selection.GetBinding().GetVariableValue("N").IsNull());
+		REQUIRE(selection.GetBinding().GetVariableValue("N").type() == LogicalType::BIGINT);
 		REQUIRE(selection.GetBinding().layout.arguments[0].type == LogicalType::SQLNULL);
 		REQUIRE(selection.GetBinding().layout.arguments[1].type == LogicalType::SQLNULL);
 
@@ -1554,12 +1536,12 @@ TEST_CASE("A NULL and an unresolved parameter take the value the other arguments
 		// only NULLs say the variable: it is a NULL of its values
 		auto selection = FunctionBinder::SelectFunction(*con.context, three, {null_type, null_type, null_type});
 		REQUIRE(selection.IsSuccess());
-		REQUIRE(selection.GetBinding().variables.GetValue("N").IsNull());
-		REQUIRE(selection.GetBinding().variables.GetValue("N").type() == LogicalType::BIGINT);
+		REQUIRE(selection.GetBinding().GetVariableValue("N").IsNull());
+		REQUIRE(selection.GetBinding().GetVariableValue("N").type() == LogicalType::BIGINT);
 		selection = FunctionBinder::SelectFunction(*con.context, located, {null_type});
 		REQUIRE(selection.IsSuccess());
-		REQUIRE(selection.GetBinding().variables.GetValue("C").IsNull());
-		REQUIRE(selection.GetBinding().variables.GetValue("C").type() == LogicalType::VARCHAR);
+		REQUIRE(selection.GetBinding().GetVariableValue("C").IsNull());
+		REQUIRE(selection.GetBinding().GetVariableValue("C").type() == LogicalType::VARCHAR);
 		REQUIRE(selection.GetBinding().layout.arguments[0].type == null_type);
 
 		// a NULL takes the value another argument says, wherever it is passed
@@ -1570,7 +1552,7 @@ TEST_CASE("A NULL and an unresolved parameter take the value the other arguments
 		for (auto &arguments : with_value) {
 			selection = FunctionBinder::SelectFunction(*con.context, three, arguments);
 			REQUIRE(selection.IsSuccess());
-			REQUIRE(selection.GetBinding().variables.GetValue("N") == Value::BIGINT(3));
+			REQUIRE(selection.GetBinding().GetVariableValue("N") == Value::BIGINT(3));
 			for (auto &argument : selection.GetBinding().layout.arguments) {
 				REQUIRE(argument.type == float_array_3);
 			}
@@ -1604,16 +1586,16 @@ TEST_CASE("A NULL and an unresolved parameter take the value the other arguments
 		// a parameter that is the variable itself: a NULL says a NULL of the values, and is passed as one
 		selection = FunctionBinder::SelectFunction(*con.context, sized, {null_type});
 		REQUIRE(selection.IsSuccess());
-		REQUIRE(selection.GetBinding().variables.GetValue("N").IsNull());
-		REQUIRE(selection.GetBinding().variables.GetValue("N").type() == LogicalType::BIGINT);
+		REQUIRE(selection.GetBinding().GetVariableValue("N").IsNull());
+		REQUIRE(selection.GetBinding().GetVariableValue("N").type() == LogicalType::BIGINT);
 		REQUIRE(selection.GetBinding().layout.arguments[0].type == LogicalType::BIGINT);
 		// also a NULL that has a type, which is one that is passed as the values
 		for (auto &null_value : {Value(LogicalType::INTEGER), Value(LogicalType::TINYINT), Value(null_type)}) {
 			selection =
 			    FunctionBinder::SelectFunction(*con.context, sized, {FunctionCallArgument::Constant(null_value)});
 			REQUIRE(selection.IsSuccess());
-			REQUIRE(selection.GetBinding().variables.GetValue("N").IsNull());
-			REQUIRE(selection.GetBinding().variables.GetValue("N").type() == LogicalType::BIGINT);
+			REQUIRE(selection.GetBinding().GetVariableValue("N").IsNull());
+			REQUIRE(selection.GetBinding().GetVariableValue("N").type() == LogicalType::BIGINT);
 			REQUIRE(selection.GetBinding().layout.arguments[0].type == LogicalType::BIGINT);
 		}
 		REQUIRE_THROWS_WITH(FunctionBinder::SelectFunction(*con.context, sized, {unknown}),
@@ -1792,13 +1774,13 @@ TEST_CASE("An argument that is cast explicitly to a type of a variable has to sa
 		// a string literal is cast to any type
 		selection = FunctionBinder::SelectFunction(*con.context, set, {string_literal});
 		REQUIRE(selection.IsSuccess());
-		REQUIRE(selection.GetBinding().variables.GetType("T") == LogicalType::SQLNULL);
+		REQUIRE(selection.GetBinding().GetVariableType("T") == LogicalType::SQLNULL);
 		REQUIRE(selection.GetBinding().layout.arguments[0].type == LogicalType::LIST(LogicalType::SQLNULL));
 
 		// when the caller chose the function, the argument is cast explicitly to the list of the NULL type
 		for (auto &literal : {integer_literal, string_literal, LogicalType(LogicalType::DATE)}) {
 			auto chosen = FunctionBinder::MatchFunction(*con.context, function, {literal});
-			REQUIRE(chosen.variables.GetType("T") == LogicalType::SQLNULL);
+			REQUIRE(chosen.GetVariableType("T") == LogicalType::SQLNULL);
 			REQUIRE(chosen.layout.arguments[0].type == LogicalType::LIST(LogicalType::SQLNULL));
 		}
 		// a list is passed as it is, and an array as the list of what it holds
@@ -1841,15 +1823,15 @@ TEST_CASE("Every variable of an overload is resolved by its arguments", "[api][f
 		// a variable that nothing is passed as is what only NULLs say it is: the NULL type
 		auto selection = FunctionBinder::SelectFunction(*con.context, count, FunctionCallArguments());
 		REQUIRE(selection.IsSuccess());
-		REQUIRE(selection.GetBinding().variables.GetType("T") == LogicalType::SQLNULL);
+		REQUIRE(selection.GetBinding().GetVariableType("T") == LogicalType::SQLNULL);
 		selection = FunctionBinder::SelectFunction(*con.context, count, {LogicalType::DATE, LogicalType::TIMESTAMP});
 		REQUIRE(selection.IsSuccess());
-		REQUIRE(selection.GetBinding().variables.GetType("T") == LogicalType::TIMESTAMP);
+		REQUIRE(selection.GetBinding().GetVariableType("T") == LogicalType::TIMESTAMP);
 		// and a NULL of its values, for a value variable
 		selection = FunctionBinder::SelectFunction(*con.context, sized, FunctionCallArguments());
 		REQUIRE(selection.IsSuccess());
-		REQUIRE(selection.GetBinding().variables.GetValue("N").IsNull());
-		REQUIRE(selection.GetBinding().variables.GetValue("N").type() == LogicalType::BIGINT);
+		REQUIRE(selection.GetBinding().GetVariableValue("N").IsNull());
+		REQUIRE(selection.GetBinding().GetVariableValue("N").type() == LogicalType::BIGINT);
 
 		// an argument that has no parts for the type of its parameter does not say the variables of that type. It is
 		// passed as the type that is made of the NULL type, if it is cast to that: a map is not cast to a list
@@ -1868,8 +1850,8 @@ TEST_CASE("Every variable of an overload is resolved by its arguments", "[api][f
 		// a string literal is cast to any type, also to the list of the NULL type
 		selection = FunctionBinder::SelectFunction(*con.context, pair, {string_literal, a_map});
 		REQUIRE(selection.IsSuccess());
-		REQUIRE(selection.GetBinding().variables.GetType("T") == LogicalType::SQLNULL);
-		REQUIRE(selection.GetBinding().variables.GetType("U") == LogicalType::DATE);
+		REQUIRE(selection.GetBinding().GetVariableType("T") == LogicalType::SQLNULL);
+		REQUIRE(selection.GetBinding().GetVariableType("U") == LogicalType::DATE);
 		REQUIRE(selection.GetBinding().layout.arguments[0].type == LogicalType::LIST(LogicalType::SQLNULL));
 		// no type is made of a value variable that is a NULL: an argument that does not say it cannot be passed
 		selection = FunctionBinder::SelectFunction(*con.context, sized, {string_literal});
@@ -1907,17 +1889,17 @@ TEST_CASE("An argument that fits its parameter is passed as it is where the type
 		// the constructor keeps a coordinate system it does not identify
 		auto selection = FunctionBinder::SelectFunction(*con.context, crs, {unknown_crs});
 		REQUIRE(selection.IsSuccess());
-		REQUIRE(selection.GetBinding().variables.GetValue("C") == Value("FOO"));
+		REQUIRE(selection.GetBinding().GetVariableValue("C") == Value("FOO"));
 		REQUIRE(selection.GetBinding().layout.arguments[0].type == unknown_crs);
 
 		// no constructor makes these of their parts
 		selection = FunctionBinder::SelectFunction(*con.context, fields, {unnamed_member});
 		REQUIRE(selection.IsSuccess());
 		REQUIRE(selection.GetBinding().layout.arguments[0].type == unnamed_member);
-		REQUIRE(selection.GetBinding().variables.GetPack("KV").Count() == 2);
+		REQUIRE(selection.GetBinding().GetVariableType("KV").GetParameterCount() == 2);
 		selection = FunctionBinder::SelectFunction(*con.context, scaled, {wide});
 		REQUIRE(selection.IsSuccess());
-		REQUIRE(selection.GetBinding().variables.GetValue("W") == Value::BIGINT(40));
+		REQUIRE(selection.GetBinding().GetVariableValue("W") == Value::BIGINT(40));
 		REQUIRE(selection.GetBinding().layout.arguments[0].type == wide);
 	});
 }
@@ -2309,72 +2291,6 @@ TEST_CASE("A signature that misuses a pack is rejected", "[api][function_binding
 	    Catch::Contains("uses ANY as a part of its type"));
 }
 
-TEST_CASE("A pack holds its types in order, read from a type or given as a list", "[api][function_binding]") {
-	const auto tuple = LogicalType::TUPLE({LogicalType::INTEGER, LogicalType::VARCHAR});
-	const auto structure = LogicalType::STRUCT({{"a", LogicalType::INTEGER}, {"b", LogicalType::VARCHAR}});
-
-	// the types of a tuple have no labels
-	auto from_tuple = TypePack::ParametersOf(tuple);
-	REQUIRE(from_tuple.Count() == 2);
-	REQUIRE(from_tuple.GetType(0) == LogicalType::INTEGER);
-	REQUIRE(from_tuple.GetType(1) == LogicalType::VARCHAR);
-	REQUIRE(!from_tuple.GetLabel(0));
-	REQUIRE(!from_tuple.GetLabel(1));
-	REQUIRE(from_tuple.ToString() == "(INTEGER, VARCHAR)");
-
-	// the types of a struct, and of a union, have theirs
-	auto from_struct = TypePack::ParametersOf(structure);
-	REQUIRE(from_struct.Count() == 2);
-	REQUIRE(from_struct.GetType(1) == LogicalType::VARCHAR);
-	REQUIRE(*from_struct.GetLabel(0) == Identifier("a"));
-	REQUIRE(*from_struct.GetLabel(1) == Identifier("b"));
-	REQUIRE(from_struct.ToString() == "(a INTEGER, b VARCHAR)");
-	auto from_union =
-	    TypePack::ParametersOf(LogicalType::UNION({{"a", LogicalType::INTEGER}, {"b", LogicalType::VARCHAR}}));
-	REQUIRE(from_union.ToString() == "(a INTEGER, b VARCHAR)");
-
-	// a list of types is the same pack as the types of the tuple, a list of labelled types as those of the struct:
-	// a pack made from a type holds its own copy of the elements
-	auto listed = TypePack::Positional({LogicalType::INTEGER, LogicalType::VARCHAR});
-	REQUIRE(listed.Count() == 2);
-	REQUIRE(listed.GetType(0) == LogicalType::INTEGER);
-	REQUIRE(!listed.GetLabel(0));
-	REQUIRE(listed.ToString() == "(INTEGER, VARCHAR)");
-	REQUIRE(listed == from_tuple);
-	REQUIRE(from_tuple == listed);
-	auto labelled = TypePack::Named({{"a", LogicalType::INTEGER}, {"b", LogicalType::VARCHAR}});
-	REQUIRE(*labelled.GetLabel(1) == Identifier("b"));
-	REQUIRE(labelled.ToString() == "(a INTEGER, b VARCHAR)");
-	REQUIRE(labelled == from_struct);
-	REQUIRE(labelled == from_union);
-
-	// packs differ by a label, a type, the order and the number of their elements
-	REQUIRE(listed != labelled);
-	REQUIRE(from_tuple != from_struct);
-	REQUIRE(listed != TypePack::Positional({LogicalType::VARCHAR, LogicalType::INTEGER}));
-	REQUIRE(listed != TypePack::Positional({LogicalType::INTEGER, LogicalType::BIGINT}));
-	REQUIRE(listed != TypePack::Positional({LogicalType::INTEGER}));
-	REQUIRE(labelled != TypePack::Named({{"a", LogicalType::INTEGER}, {"c", LogicalType::VARCHAR}}));
-
-	// an empty pack
-	auto empty_tuple = TypePack::ParametersOf(LogicalType::TUPLE(vector<LogicalType>()));
-	REQUIRE(empty_tuple.Count() == 0);
-	REQUIRE(empty_tuple.ToString() == "()");
-	REQUIRE(empty_tuple == TypePack::Positional(vector<LogicalType>()));
-	REQUIRE(empty_tuple != listed);
-
-	// a label is what makes an element one of a named pack, and a type whose parameters are not types has no types
-	REQUIRE_THROWS_WITH(TypePack::Named({{"", LogicalType::INTEGER}}), Catch::Contains("has no label"));
-	REQUIRE_THROWS_WITH(TypePack::ParametersOf(LogicalType::DECIMAL(18, 3)),
-	                    Catch::Contains("is not a type, so it is not an element of a pack of types"));
-
-	// the variables of a call hold a pack by the name of its variable
-	FunctionVariables variables;
-	variables.determined.emplace("T", from_tuple);
-	REQUIRE(variables.GetPack("T") == listed);
-	REQUIRE(variables.determined.size() == 1);
-}
-
 //! search(struct TUPLE(*T), entry U) -> BOOLEAN
 static FunctionSignature GetTupleSearchSignature() {
 	return FunctionSignature()
@@ -2402,22 +2318,22 @@ TEST_CASE("A positional pack is the types of the tuple that is passed as it", "[
 		// a tuple says the pack: its types in order - it is passed as it is, at no cost
 		auto selection = FunctionBinder::SelectFunction(*con.context, search, {tuple, integer});
 		REQUIRE(selection.IsSuccess());
-		REQUIRE(selection.GetBinding().variables.GetPack("T") ==
-		        TypePack::Positional({LogicalType::INTEGER, LogicalType::VARCHAR}));
-		REQUIRE(std::holds_alternative<TypePack>(selection.GetBinding().variables.determined.at("T")));
-		REQUIRE(selection.GetBinding().variables.GetType("U") == integer);
+		REQUIRE(selection.GetBinding().GetVariableType("T") ==
+		        LogicalType::TUPLE({LogicalType::INTEGER, LogicalType::VARCHAR}));
+		REQUIRE(selection.GetBinding().GetVariableType("T").id() == LogicalTypeId::TUPLE);
+		REQUIRE(selection.GetBinding().GetVariableType("U") == integer);
 		REQUIRE(selection.GetBinding().layout.arguments[0].type == tuple);
 		REQUIRE(selection.GetBinding().rank.cast_cost == 0);
 		selection = FunctionBinder::SelectFunction(*con.context, search, {nested_tuple, integer});
 		REQUIRE(selection.IsSuccess());
-		REQUIRE(selection.GetBinding().variables.GetPack("T") ==
-		        TypePack::Positional({tuple, LogicalType::LIST(LogicalType::DOUBLE)}));
+		REQUIRE(selection.GetBinding().GetVariableType("T") ==
+		        LogicalType::TUPLE({tuple, LogicalType::LIST(LogicalType::DOUBLE)}));
 		REQUIRE(selection.GetBinding().layout.arguments[0].type == nested_tuple);
 
 		// a tuple without types says the pack without elements
 		selection = FunctionBinder::SelectFunction(*con.context, search, {empty_tuple, integer});
 		REQUIRE(selection.IsSuccess());
-		REQUIRE(selection.GetBinding().variables.GetPack("T").Count() == 0);
+		REQUIRE(selection.GetBinding().GetVariableType("T").GetParameterCount() == 0);
 		REQUIRE(selection.GetBinding().layout.arguments[0].type == empty_tuple);
 
 		// a struct with names is not a tuple: it says nothing about the pack, and cannot be passed - like any type of
@@ -2433,7 +2349,7 @@ TEST_CASE("A positional pack is the types of the tuple that is passed as it", "[
 		// without elements, which costs the change of kind
 		selection = FunctionBinder::SelectFunction(*con.context, search, {empty_struct, integer});
 		REQUIRE(selection.IsSuccess());
-		REQUIRE(selection.GetBinding().variables.GetPack("T").Count() == 0);
+		REQUIRE(selection.GetBinding().GetVariableType("T").GetParameterCount() == 0);
 		REQUIRE(selection.GetBinding().layout.arguments[0].type == empty_tuple);
 		REQUIRE(selection.GetBinding().rank.cast_cost == 1);
 
@@ -2441,7 +2357,7 @@ TEST_CASE("A positional pack is the types of the tuple that is passed as it", "[
 		// as the tuple without elements, which costs the cast of a NULL to a tuple
 		selection = FunctionBinder::SelectFunction(*con.context, search, {LogicalType::SQLNULL, integer});
 		REQUIRE(selection.IsSuccess());
-		REQUIRE(selection.GetBinding().variables.GetPack("T") == TypePack::Positional(vector<LogicalType>()));
+		REQUIRE(selection.GetBinding().GetVariableType("T") == LogicalType::TUPLE(vector<LogicalType>()));
 		REQUIRE(selection.GetBinding().layout.arguments[0].type == empty_tuple);
 		REQUIRE(selection.GetBinding().rank.cast_cost == 161);
 
@@ -2485,29 +2401,29 @@ TEST_CASE("A pack ranks like a type variable in the type that takes it", "[api][
 		const auto tuple = LogicalType::TUPLE({LogicalType::INTEGER, LogicalType::VARCHAR});
 		const LogicalType null = LogicalType::SQLNULL;
 
-		// a tuple: as T[] ranks for a list - rule 2 counts the argument, rule 4 the parameter, rule 5 the type name
+		// a tuple: the pack counts its members
 		ScalarFunctionSet set("f");
 		set.AddFunction(ScalarFunction("f", packed, NoopExec));
 		auto selection = FunctionBinder::SelectFunction(*con.context, set, {tuple});
 		REQUIRE(selection.IsSuccess());
-		REQUIRE(selection.GetBinding().rank == MakeRank(1, 0, 1, 2, 0));
-		// a NULL is not counted by rule 2, and costs the cast of a NULL to a tuple
+		REQUIRE(selection.GetBinding().rank == MakeRank(2, 0));
+		// a NULL is not counted, and costs the cast of a NULL to a tuple
 		selection = FunctionBinder::SelectFunction(*con.context, set, {null});
 		REQUIRE(selection.IsSuccess());
-		REQUIRE(selection.GetBinding().rank == MakeRank(0, 161, 1, 2, 0));
+		REQUIRE(selection.GetBinding().rank == MakeRank(0, 161));
 
-		// rule 5: TUPLE(*P) over T, a tuple
+		// generality: TUPLE(*P) over T, a tuple
 		set.AddFunction(ScalarFunction("f", generic, NoopExec));
 		selection = FunctionBinder::SelectFunction(*con.context, set, {tuple});
 		REQUIRE(selection.IsSuccess());
 		REQUIRE(selection.GetBinding().GetOverloadIndex() == 0);
-		// rule 2: TUPLE(INTEGER, VARCHAR) over TUPLE(*P), the tuple
+		// generality: TUPLE(INTEGER, VARCHAR) over TUPLE(*P), the tuple
 		set.AddFunction(ScalarFunction("f", concrete, NoopExec));
 		selection = FunctionBinder::SelectFunction(*con.context, set, {tuple});
 		REQUIRE(selection.IsSuccess());
 		REQUIRE(selection.GetBinding().GetOverloadIndex() == 2);
 
-		// rule 3: T[] over TUPLE(*P), a NULL - an untyped value is a list rather than a tuple
+		// cast cost: T[] over TUPLE(*P), a NULL - an untyped value is a list rather than a tuple
 		ScalarFunctionSet nested("g");
 		nested.AddFunction(ScalarFunction("g", packed, NoopExec));
 		nested.AddFunction(ScalarFunction("g", listed, NoopExec));
@@ -2555,37 +2471,37 @@ TEST_CASE("A named pack is the fields of the struct that is passed as it", "[api
 		// a struct says the pack: its fields in order, each with its name - it is passed as it is, at no cost
 		auto selection = FunctionBinder::SelectFunction(*con.context, keys, {structure});
 		REQUIRE(selection.IsSuccess());
-		REQUIRE(selection.GetBinding().variables.GetPack("KV") ==
-		        TypePack::Named({{"a", LogicalType::INTEGER}, {"b", LogicalType::VARCHAR}}));
-		REQUIRE(std::holds_alternative<TypePack>(selection.GetBinding().variables.determined.at("KV")));
+		REQUIRE(selection.GetBinding().GetVariableType("KV") ==
+		        LogicalType::STRUCT({{"a", LogicalType::INTEGER}, {"b", LogicalType::VARCHAR}}));
+		REQUIRE(selection.GetBinding().GetVariableType("KV").id() == LogicalTypeId::STRUCT);
 		REQUIRE(selection.GetBinding().layout.arguments[0].type == structure);
 		REQUIRE(selection.GetBinding().rank.cast_cost == 0);
 		selection = FunctionBinder::SelectFunction(*con.context, keys, {nested_struct});
 		REQUIRE(selection.IsSuccess());
-		REQUIRE(selection.GetBinding().variables.GetPack("KV") ==
-		        TypePack::Named({{"s", structure}, {"l", LogicalType::LIST(LogicalType::DOUBLE)}}));
+		REQUIRE(selection.GetBinding().GetVariableType("KV") ==
+		        LogicalType::STRUCT({{"s", structure}, {"l", LogicalType::LIST(LogicalType::DOUBLE)}}));
 		REQUIRE(selection.GetBinding().layout.arguments[0].type == nested_struct);
 
 		// a struct without fields says the pack without elements
 		selection = FunctionBinder::SelectFunction(*con.context, keys, {empty_struct});
 		REQUIRE(selection.IsSuccess());
-		REQUIRE(selection.GetBinding().variables.GetPack("KV").Count() == 0);
+		REQUIRE(selection.GetBinding().GetVariableType("KV").GetParameterCount() == 0);
 		REQUIRE(selection.GetBinding().layout.arguments[0].type == empty_struct);
 
 		// the labels go to the type that is constructed from the pack: a struct with an alias is a type of its own,
 		// and is cast explicitly to the struct of its fields by a caller that knows the function it calls
 		const auto aliased = structure.WithAlias("pair");
 		auto binding = FunctionBinder::MatchFunction(*con.context, keys.GetSharedOverload(0), {aliased});
-		REQUIRE(binding.variables.GetPack("KV") ==
-		        TypePack::Named({{"a", LogicalType::INTEGER}, {"b", LogicalType::VARCHAR}}));
+		REQUIRE(binding.GetVariableType("KV") ==
+		        LogicalType::STRUCT({{"a", LogicalType::INTEGER}, {"b", LogicalType::VARCHAR}}));
 		REQUIRE(binding.layout.arguments[0].type == structure);
 		REQUIRE(binding.layout.arguments[0].type.GetAlias().empty());
 
 		// a union says the members of UNION(**KV)
 		selection = FunctionBinder::SelectFunction(*con.context, tag, {union_type});
 		REQUIRE(selection.IsSuccess());
-		REQUIRE(selection.GetBinding().variables.GetPack("KV") ==
-		        TypePack::Named({{"a", LogicalType::INTEGER}, {"b", LogicalType::VARCHAR}}));
+		REQUIRE(selection.GetBinding().GetVariableType("KV") ==
+		        LogicalType::STRUCT({{"a", LogicalType::INTEGER}, {"b", LogicalType::VARCHAR}}));
 		REQUIRE(selection.GetBinding().layout.arguments[0].type == union_type);
 		selection = FunctionBinder::SelectFunction(*con.context, tag, {structure});
 		REQUIRE(GetMismatches(selection)[0].GetType() == FunctionMismatch::Type::INCOMPATIBLE_ARGUMENT);
@@ -2595,7 +2511,7 @@ TEST_CASE("A named pack is the fields of the struct that is passed as it", "[api
 		// costs the change of kind
 		selection = FunctionBinder::SelectFunction(*con.context, keys, {empty_tuple});
 		REQUIRE(selection.IsSuccess());
-		REQUIRE(selection.GetBinding().variables.GetPack("KV").Count() == 0);
+		REQUIRE(selection.GetBinding().GetVariableType("KV").GetParameterCount() == 0);
 		REQUIRE(selection.GetBinding().layout.arguments[0].type == empty_struct);
 		REQUIRE(selection.GetBinding().rank.cast_cost == 1);
 
@@ -2618,7 +2534,7 @@ TEST_CASE("A named pack is the fields of the struct that is passed as it", "[api
 		// without fields, which costs the cast of a NULL to a struct
 		selection = FunctionBinder::SelectFunction(*con.context, keys, {LogicalType::SQLNULL});
 		REQUIRE(selection.IsSuccess());
-		REQUIRE(selection.GetBinding().variables.GetPack("KV").Count() == 0);
+		REQUIRE(selection.GetBinding().GetVariableType("KV").GetParameterCount() == 0);
 		REQUIRE(selection.GetBinding().layout.arguments[0].type == empty_struct);
 		REQUIRE(selection.GetBinding().rank.cast_cost == 160);
 
@@ -2665,8 +2581,8 @@ TEST_CASE("A named pack is used without its labels in a return type", "[api][fun
 		auto selection = FunctionBinder::SelectFunction(*con.context, values, {structure});
 		REQUIRE(selection.IsSuccess());
 		REQUIRE(selection.GetBinding().GetOverloadIndex() == 0);
-		REQUIRE(selection.GetBinding().variables.GetPack("KW") ==
-		        TypePack::Named({{"a", LogicalType::INTEGER}, {"b", LogicalType::VARCHAR}}));
+		REQUIRE(selection.GetBinding().GetVariableType("KW") ==
+		        LogicalType::STRUCT({{"a", LogicalType::INTEGER}, {"b", LogicalType::VARCHAR}}));
 		REQUIRE(selection.GetBinding().layout.arguments[0].type == structure);
 		REQUIRE(ReturnTypeOf(con, selection.GetBinding()) == tuple);
 
@@ -2687,7 +2603,7 @@ TEST_CASE("A named pack is used without its labels in a return type", "[api][fun
 		selection = FunctionBinder::SelectFunction(*con.context, values, {LogicalType::SQLNULL});
 		REQUIRE(selection.IsSuccess());
 		REQUIRE(selection.GetBinding().GetOverloadIndex() == 0);
-		REQUIRE(selection.GetBinding().variables.GetPack("KW").Count() == 0);
+		REQUIRE(selection.GetBinding().GetVariableType("KW").GetParameterCount() == 0);
 		REQUIRE(selection.GetBinding().layout.arguments[0].type == empty_struct);
 		REQUIRE(ReturnTypeOf(con, selection.GetBinding()) == LogicalType::TUPLE(vector<LogicalType>()));
 
@@ -2725,13 +2641,13 @@ TEST_CASE("A struct with names and a tuple each select the overload of their kin
 		set.AddFunction(ScalarFunction("f", named, NoopExec));
 		auto selection = FunctionBinder::SelectFunction(*con.context, set, {structure});
 		REQUIRE(selection.IsSuccess());
-		REQUIRE(selection.GetBinding().rank == MakeRank(1, 0, 1, 2, 0));
+		REQUIRE(selection.GetBinding().rank == MakeRank(1, 0));
 		selection = FunctionBinder::SelectFunction(*con.context, set, {null});
 		REQUIRE(selection.IsSuccess());
-		REQUIRE(selection.GetBinding().rank == MakeRank(0, 160, 1, 2, 0));
+		REQUIRE(selection.GetBinding().rank == MakeRank(0, 160));
 
 		// f(struct STRUCT(**KV)) and f(x TUPLE(*P)): only one takes a struct, only the other a tuple, and a NULL is
-		// a struct rather than a tuple (rule 3: 160 against 161)
+		// a struct rather than a tuple (cast cost: 160 against 161)
 		set.AddFunction(ScalarFunction("f", positional, NoopExec));
 		selection = FunctionBinder::SelectFunction(*con.context, set, {structure});
 		REQUIRE(selection.IsSuccess());
@@ -2744,7 +2660,7 @@ TEST_CASE("A struct with names and a tuple each select the overload of their kin
 		REQUIRE(selection.GetBinding().GetOverloadIndex() == 0);
 
 		// a struct without fields and a tuple without elements fit both, and each selects the overload of its own
-		// kind (rule 3: 0 against the 1 that the change of kind costs)
+		// kind (cast cost: 0 against the 1 that the change of kind costs)
 		const auto empty_struct = LogicalType::STRUCT(child_list_t<LogicalType>());
 		const auto empty_tuple = LogicalType::TUPLE(vector<LogicalType>());
 		selection = FunctionBinder::SelectFunction(*con.context, set, {empty_struct});
@@ -2758,12 +2674,12 @@ TEST_CASE("A struct with names and a tuple each select the overload of their kin
 		REQUIRE(selection.GetBinding().rank.cast_cost == 0);
 		REQUIRE(selection.GetBinding().layout.arguments[0].type == empty_tuple);
 
-		// rule 5: STRUCT(**KV) over T, a struct
+		// generality: STRUCT(**KV) over T, a struct
 		set.AddFunction(ScalarFunction("f", generic, NoopExec));
 		selection = FunctionBinder::SelectFunction(*con.context, set, {structure});
 		REQUIRE(selection.IsSuccess());
 		REQUIRE(selection.GetBinding().GetOverloadIndex() == 0);
-		// rule 2: STRUCT(a INTEGER) over STRUCT(**KV), the struct
+		// generality: STRUCT(a INTEGER) over STRUCT(**KV), the struct
 		set.AddFunction(ScalarFunction("f", concrete, NoopExec));
 		selection = FunctionBinder::SelectFunction(*con.context, set, {structure});
 		REQUIRE(selection.IsSuccess());
@@ -2827,15 +2743,15 @@ TEST_CASE("A pattern that a variadic parameter expands is matched by every argum
 		// no argument: the pack of no elements
 		auto selection = FunctionBinder::SelectFunction(*con.context, zip, {});
 		REQUIRE(selection.IsSuccess());
-		REQUIRE(selection.GetBinding().variables.GetPack("T").Count() == 0);
+		REQUIRE(selection.GetBinding().GetVariableType("T").GetParameterCount() == 0);
 		REQUIRE(ReturnTypeOf(con, selection.GetBinding()) ==
 		        LogicalType::LIST(LogicalType::TUPLE(vector<LogicalType>())));
 
 		// every argument says its element in the pattern, and is passed as the pattern with it
 		selection = FunctionBinder::SelectFunction(*con.context, zip, {integers, strings});
 		REQUIRE(selection.IsSuccess());
-		REQUIRE(selection.GetBinding().variables.GetPack("T") ==
-		        TypePack::Positional({LogicalType::INTEGER, LogicalType::VARCHAR}));
+		REQUIRE(selection.GetBinding().GetVariableType("T") ==
+		        LogicalType::TUPLE({LogicalType::INTEGER, LogicalType::VARCHAR}));
 		REQUIRE(selection.GetBinding().layout.arguments[0].type == integers);
 		REQUIRE(selection.GetBinding().layout.arguments[1].type == strings);
 		REQUIRE(ReturnTypeOf(con, selection.GetBinding()) ==
@@ -2846,8 +2762,8 @@ TEST_CASE("A pattern that a variadic parameter expands is matched by every argum
 		selection =
 		    FunctionBinder::SelectFunction(*con.context, zip, {integer_array, LogicalType::SQLNULL, empty_list});
 		REQUIRE(selection.IsSuccess());
-		REQUIRE(selection.GetBinding().variables.GetPack("T") ==
-		        TypePack::Positional({LogicalType::INTEGER, LogicalType::SQLNULL, LogicalType::SQLNULL}));
+		REQUIRE(selection.GetBinding().GetVariableType("T") ==
+		        LogicalType::TUPLE({LogicalType::INTEGER, LogicalType::SQLNULL, LogicalType::SQLNULL}));
 		REQUIRE(selection.GetBinding().layout.arguments[0].type == integers);
 		REQUIRE(selection.GetBinding().layout.arguments[1].type == empty_list);
 		REQUIRE(selection.GetBinding().layout.arguments[2].type == empty_list);
@@ -2865,8 +2781,8 @@ TEST_CASE("A pattern that a variadic parameter expands is matched by every argum
 		for (auto &other : {string_literal, LogicalType::VARIANT()}) {
 			selection = FunctionBinder::SelectFunction(*con.context, zip, {integers, other});
 			REQUIRE(selection.IsSuccess());
-			REQUIRE(selection.GetBinding().variables.GetPack("T") ==
-			        TypePack::Positional({LogicalType::INTEGER, LogicalType::SQLNULL}));
+			REQUIRE(selection.GetBinding().GetVariableType("T") ==
+			        LogicalType::TUPLE({LogicalType::INTEGER, LogicalType::SQLNULL}));
 			REQUIRE(selection.GetBinding().layout.arguments[1].type == empty_list);
 		}
 
@@ -2878,8 +2794,8 @@ TEST_CASE("A pattern that a variadic parameter expands is matched by every argum
 		vector<pair<Identifier, LogicalType>> named {{"a", integers}, {"b", strings}};
 		selection = FunctionBinder::SelectFunction(*con.context, tagged, FunctionCallArguments({}, named));
 		REQUIRE(selection.IsSuccess());
-		REQUIRE(selection.GetBinding().variables.GetPack("KV") ==
-		        TypePack::Named({{"a", LogicalType::INTEGER}, {"b", LogicalType::VARCHAR}}));
+		REQUIRE(selection.GetBinding().GetVariableType("KV") ==
+		        LogicalType::STRUCT({{"a", LogicalType::INTEGER}, {"b", LogicalType::VARCHAR}}));
 		REQUIRE(ReturnTypeOf(con, selection.GetBinding()) ==
 		        LogicalType::STRUCT({{"a", LogicalType::INTEGER}, {"b", LogicalType::VARCHAR}}));
 
@@ -2888,9 +2804,9 @@ TEST_CASE("A pattern that a variadic parameter expands is matched by every argum
 		const auto second_map = LogicalType::MAP(LogicalType::BIGINT, LogicalType::DATE);
 		selection = FunctionBinder::SelectFunction(*con.context, keyed, {first_map, second_map});
 		REQUIRE(selection.IsSuccess());
-		REQUIRE(selection.GetBinding().variables.GetType("K") == LogicalType::BIGINT);
-		REQUIRE(selection.GetBinding().variables.GetPack("V") ==
-		        TypePack::Positional({LogicalType::VARCHAR, LogicalType::DATE}));
+		REQUIRE(selection.GetBinding().GetVariableType("K") == LogicalType::BIGINT);
+		REQUIRE(selection.GetBinding().GetVariableType("V") ==
+		        LogicalType::TUPLE({LogicalType::VARCHAR, LogicalType::DATE}));
 		REQUIRE(selection.GetBinding().layout.arguments[0].type ==
 		        LogicalType::MAP(LogicalType::BIGINT, LogicalType::VARCHAR));
 		REQUIRE(selection.GetBinding().layout.arguments[1].type == second_map);
@@ -2955,7 +2871,7 @@ TEST_CASE("A pack on a variadic parameter is the arguments it receives", "[api][
 		// no argument: the pack of no elements
 		auto selection = FunctionBinder::SelectFunction(*con.context, row, {});
 		REQUIRE(selection.IsSuccess());
-		REQUIRE(selection.GetBinding().variables.GetPack("T").Count() == 0);
+		REQUIRE(selection.GetBinding().GetVariableType("T").GetParameterCount() == 0);
 		REQUIRE(ReturnTypeOf(con, selection.GetBinding()) == LogicalType::TUPLE(vector<LogicalType>()));
 
 		// every argument is one element, and is passed as it: a literal as its default type, a NULL as it is
@@ -2966,10 +2882,10 @@ TEST_CASE("A pack on a variadic parameter is the arguments it receives", "[api][
 		selection =
 		    FunctionBinder::SelectFunction(*con.context, row, {integer_literal, string_literal, LogicalType::SQLNULL});
 		REQUIRE(selection.IsSuccess());
-		auto &elements = selection.GetBinding().variables.GetPack("T");
-		REQUIRE(elements == TypePack::Positional({LogicalType::INTEGER, LogicalType::VARCHAR, LogicalType::SQLNULL}));
-		for (idx_t i = 0; i < elements.Count(); i++) {
-			REQUIRE(selection.GetBinding().layout.arguments[i].type == elements.GetType(i));
+		auto elements = selection.GetBinding().GetVariableType("T");
+		REQUIRE(elements == LogicalType::TUPLE({LogicalType::INTEGER, LogicalType::VARCHAR, LogicalType::SQLNULL}));
+		for (idx_t i = 0; i < elements.GetParameterCount(); i++) {
+			REQUIRE(selection.GetBinding().layout.arguments[i].type == TypeValue::GetType(elements.GetParameter(i)));
 		}
 		REQUIRE(ReturnTypeOf(con, selection.GetBinding()) ==
 		        LogicalType::TUPLE({LogicalType::INTEGER, LogicalType::VARCHAR, LogicalType::SQLNULL}));
@@ -2991,8 +2907,8 @@ TEST_CASE("A pack on a variadic parameter is the arguments it receives", "[api][
 		vector<pair<Identifier, LogicalType>> named {{"a", integer_literal}, {"b", LogicalType::VARCHAR}};
 		selection = FunctionBinder::SelectFunction(*con.context, pack, FunctionCallArguments({}, named));
 		REQUIRE(selection.IsSuccess());
-		REQUIRE(selection.GetBinding().variables.GetPack("KV") ==
-		        TypePack::Named({{"a", LogicalType::INTEGER}, {"b", LogicalType::VARCHAR}}));
+		REQUIRE(selection.GetBinding().GetVariableType("KV") ==
+		        LogicalType::STRUCT({{"a", LogicalType::INTEGER}, {"b", LogicalType::VARCHAR}}));
 		REQUIRE(ReturnTypeOf(con, selection.GetBinding()) ==
 		        LogicalType::STRUCT({{"a", LogicalType::INTEGER}, {"b", LogicalType::VARCHAR}}));
 		named = {{"b", LogicalType::VARCHAR}, {"a", LogicalType::SQLNULL}};
@@ -3015,20 +2931,20 @@ TEST_CASE("A pack on a variadic parameter is the arguments it receives", "[api][
 		named = {{"b", LogicalType::VARCHAR}};
 		selection = FunctionBinder::SelectFunction(*con.context, insert, FunctionCallArguments({structure}, named));
 		REQUIRE(selection.IsSuccess());
-		REQUIRE(selection.GetBinding().variables.GetPack("KV") == TypePack::Named({{"a", LogicalType::INTEGER}}));
-		REQUIRE(selection.GetBinding().variables.GetPack("N") == TypePack::Named({{"b", LogicalType::VARCHAR}}));
+		REQUIRE(selection.GetBinding().GetVariableType("KV") == LogicalType::STRUCT({{"a", LogicalType::INTEGER}}));
+		REQUIRE(selection.GetBinding().GetVariableType("N") == LogicalType::STRUCT({{"b", LogicalType::VARCHAR}}));
 
 		// A pack is always determined: one that no argument says - only a NULL is passed as it - is there without
 		// elements, also for the return type
 		selection = FunctionBinder::SelectFunction(*con.context, wrap, {LogicalType::SQLNULL});
 		REQUIRE(selection.IsSuccess());
-		REQUIRE(selection.GetBinding().variables.GetPack("T").Count() == 0);
+		REQUIRE(selection.GetBinding().GetVariableType("T").GetParameterCount() == 0);
 		REQUIRE(selection.GetBinding().layout.arguments[0].type == LogicalType::TUPLE(vector<LogicalType>()));
 		REQUIRE(ReturnTypeOf(con, selection.GetBinding()) ==
 		        LogicalType::LIST(LogicalType::TUPLE(vector<LogicalType>())));
 		selection = FunctionBinder::SelectFunction(*con.context, wrap_named, {LogicalType::SQLNULL});
 		REQUIRE(selection.IsSuccess());
-		REQUIRE(selection.GetBinding().variables.GetPack("KV").Count() == 0);
+		REQUIRE(selection.GetBinding().GetVariableType("KV").GetParameterCount() == 0);
 		REQUIRE(ReturnTypeOf(con, selection.GetBinding()) ==
 		        LogicalType::LIST(LogicalType::STRUCT(child_list_t<LogicalType>())));
 		// an unresolved parameter is what could say the pack: the call is unresolved
@@ -3052,11 +2968,11 @@ TEST_CASE("A pack on a variadic parameter is the arguments it receives", "[api][
 		for (auto &other : {LogicalType(LogicalType::VARIANT()), string_literal}) {
 			selection = FunctionBinder::SelectFunction(*con.context, wrap, {other});
 			REQUIRE(selection.IsSuccess());
-			REQUIRE(selection.GetBinding().variables.GetPack("T").Count() == 0);
+			REQUIRE(selection.GetBinding().GetVariableType("T").GetParameterCount() == 0);
 			REQUIRE(selection.GetBinding().layout.arguments[0].type == LogicalType::TUPLE(vector<LogicalType>()));
 			selection = FunctionBinder::SelectFunction(*con.context, wrap_named, {other});
 			REQUIRE(selection.IsSuccess());
-			REQUIRE(selection.GetBinding().variables.GetPack("KV").Count() == 0);
+			REQUIRE(selection.GetBinding().GetVariableType("KV").GetParameterCount() == 0);
 			REQUIRE(selection.GetBinding().layout.arguments[0].type ==
 			        LogicalType::STRUCT(child_list_t<LogicalType>()));
 		}

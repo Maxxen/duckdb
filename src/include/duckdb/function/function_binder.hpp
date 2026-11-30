@@ -20,6 +20,7 @@
 #include "duckdb/common/query_location.hpp"
 #include "duckdb/common/result.hpp"
 
+#include <tuple>
 #include <variant>
 
 namespace duckdb {
@@ -47,67 +48,6 @@ struct ResolvedTableFunction {
 	BoundTableFunction function;
 	vector<Value> parameters;
 	named_argument_map_t named_parameters;
-};
-
-//! The types a pack of a signature stands for in a call, in order - each with a label, for a named pack. A pack
-//! is a list of its own, whether it is made from the parameters of a type an argument has, as TUPLE(*T) passed a
-//! tuple, or from the types of the arguments "*args *T" receives
-class TypePack {
-public:
-	//! The pack of the given types, without labels
-	DUCKDB_API static TypePack Positional(vector<LogicalType> types);
-	//! The pack of the given types, each with its label
-	DUCKDB_API static TypePack Named(child_list_t<LogicalType> labelled_types);
-	//! The pack of the parameters of a type, e.g. the types of a tuple, or the labelled types of a struct
-	DUCKDB_API static TypePack ParametersOf(const LogicalType &type);
-
-public:
-	DUCKDB_API idx_t Count() const;
-	DUCKDB_API const LogicalType &GetType(idx_t index) const;
-	//! The label of an element, if it has one: the elements of a named pack do
-	DUCKDB_API optional_ptr<const Identifier> GetLabel(idx_t index) const;
-
-	//! As the elements are written: (INTEGER, VARCHAR), (a INTEGER, b VARCHAR)
-	DUCKDB_API string ToString() const;
-	//! Whether both have the same types, with the same labels, in the same order
-	DUCKDB_API bool operator==(const TypePack &other) const;
-	DUCKDB_API bool operator!=(const TypePack &other) const;
-
-private:
-	struct Element {
-		LogicalType type;
-		optional<Identifier> label;
-	};
-
-	explicit TypePack(vector<Element> elements);
-
-private:
-	vector<Element> elements;
-};
-
-//! What a call determines a variable of a signature to be: the type of a type variable - normalized, of the kind of
-//! a constrained variable, and SQLNULL if only NULLs are passed as it - the value of a value variable, a NULL of its
-//! values if only NULLs say it, or the elements of a pack
-using FunctionVariable = std::variant<LogicalType, Value, TypePack>;
-
-//! What a call determines the variables of a signature to be, by their names. A variable it does not determine is
-//! not in it
-struct FunctionVariables {
-	bool IsDetermined(const Identifier &name) const {
-		return determined.count(name) > 0;
-	}
-	//! What a variable the call determines is - it has to be a variable of that kind
-	const LogicalType &GetType(const Identifier &name) const {
-		return std::get<LogicalType>(determined.at(name));
-	}
-	const Value &GetValue(const Identifier &name) const {
-		return std::get<Value>(determined.at(name));
-	}
-	const TypePack &GetPack(const Identifier &name) const {
-		return std::get<TypePack>(determined.at(name));
-	}
-
-	identifier_map_t<FunctionVariable> determined;
 };
 
 //! An argument a function is bound with
@@ -207,27 +147,21 @@ struct ArgumentLayout {
 //!    type of its parameter cannot be passed. The type the overload returns is made of the variables once it is
 //!    selected: a call whose return type cannot be made is an error, e.g. FLOAT[N] where only NULLs say N.
 //!
-//! 3. Rank. Every candidate has a rank of six numbers. Two candidates are compared number by number in the order of
-//!    the rules below, and the first difference decides:
-//!    1. legacy_casts, fewer is better: the arguments whose cast is only implicit because of the
-//!       old_implicit_casting setting.
-//!    2. unconstrained_arguments, fewer is better: the arguments, other than a NULL, that are passed to a parameter
-//!       whose type uses an unconstrained type variable. A pack counts as one here and in rules 4 and 5.
-//!    3. cast_cost, lower is better: the sum of the implicit cast costs of the arguments. An argument costs the
-//!       implicit cast to the type it is passed as - and nothing if it is cast explicitly (step 2) and there is no
-//!       implicit cast to that type. A NULL costs the cast of a NULL to the type it is passed as.
-//!       That is the type of a NULL if a type variable is passed nothing else, constrained or not: nothing is
-//!       taken from the constraint. A NULL that is passed as it is costs the cast to the type the parameter names
-//!       (FLOAT[N] an array, GEOMETRY(C) a geometry, TUPLE(*T) a tuple).
-//!    4. variable_parameters, fewer is better: the arguments that are passed to a parameter whose type uses a type
-//!       variable, constrained or not.
-//!    5. declared_structure, more is better: over the arguments of rule 4, 2 for every type that the type of the
-//!       parameter names and 1 for every constrained type variable in it. T[], TUPLE(*T) and STRUCT(**KV) count 2,
-//!       MAP(VARCHAR, T) counts 4, T IS ENUM counts 1, an unconstrained type variable counts 0.
-//!    6. declared_values, more is better: over all arguments, 2 for every literal and 1 for every value variable in
-//!       the type of the parameter. DECIMAL(18, 3) counts 4, DECIMAL(W, 0) counts 3, FLOAT[N] and GEOMETRY(C) count 1.
-//!    Rules 4 to 6 count a parameter once for every argument of the call it receives, and not for a default. When the
-//!    arguments are cast explicitly, nothing is ranked.
+//! 3. Rank. Every candidate has a rank of three numbers. Two candidates are compared number by number in the order
+//!    below, lower is better, and the first difference decides:
+//!    1. legacy_casts: the arguments whose cast is only implicit because of the old_implicit_casting setting.
+//!    2. generality: how much of the arguments the overload leaves to its variables - for every argument, the
+//!       sizes of what the variables in the type of its parameter stand for. A value variable stands for one
+//!       value and counts 1. A type variable counts the size of its type: the type and the types and values it
+//!       is made of. INTEGER is 1, INTEGER[] 2, DECIMAL(18, 3) 3, and the type of a NULL 0. ANY counts like a type
+//!       variable, and a pack counts its members. An INTEGER[] counts 0 passed to INTEGER[], 1 to T[] and 2 to T.
+//!       So an overload without variables comes before one with them, T[] before T, FLOAT[3] before FLOAT[N], and
+//!       DECIMAL(W, S) before T IS DECIMAL.
+//!    3. cast_cost: the sum of the implicit cast costs of the arguments. An argument costs the implicit cast to
+//!       the type it is passed as - and nothing if it is cast explicitly (step 2) and there is no implicit cast to
+//!       that type. A NULL costs the cast of a NULL to the type it is passed as, or to the type the parameter
+//!       names if it is passed as it is.
+//!    The default of a parameter is not ranked. When the arguments are cast explicitly, nothing is ranked.
 //!
 //! 4. Result. If an overload leaves a variable to an unresolved parameter, the call is unresolved: it is bound
 //!    again once the parameter has a type, and no other overload is selected in its place, as that type may make
@@ -241,42 +175,21 @@ struct ArgumentLayout {
 //!    type of such a parameter from its other arguments by a rule of its own does so before it is matched - a
 //!    comparison compares the parameter as the type of its other side.
 struct FunctionRank {
-	//! Rule 1: the arguments that are only cast implicitly because of the old_implicit_casting setting
+	//! The arguments that are only cast implicitly because of the old_implicit_casting setting
 	idx_t legacy_casts = 0;
-	//! Rule 2: the arguments, other than a NULL, passed through an unconstrained type variable
-	idx_t unconstrained_arguments = 0;
-	//! Rule 3: the sum of the implicit cast costs of the arguments
+	//! The sizes of what the variables of the parameters stand for
+	idx_t generality = 0;
+	//! The sum of the implicit cast costs of the arguments
 	idx_t cast_cost = 0;
-	//! Rule 4: the arguments passed to a parameter whose type uses a type variable
-	idx_t variable_parameters = 0;
-	//! Rule 5: the types and kinds that the types of those parameters declare
-	idx_t declared_structure = 0;
-	//! Rule 6: the literals and value variables that the types of the parameters declare
-	idx_t declared_values = 0;
 
-	//! Whether this rank comes before the other one: the first rule they differ in decides
+	//! Whether this rank comes before the other one
 	bool operator<(const FunctionRank &other) const {
-		if (legacy_casts != other.legacy_casts) {
-			return legacy_casts < other.legacy_casts;
-		}
-		if (unconstrained_arguments != other.unconstrained_arguments) {
-			return unconstrained_arguments < other.unconstrained_arguments;
-		}
-		if (cast_cost != other.cast_cost) {
-			return cast_cost < other.cast_cost;
-		}
-		if (variable_parameters != other.variable_parameters) {
-			return variable_parameters < other.variable_parameters;
-		}
-		if (declared_structure != other.declared_structure) {
-			return declared_structure > other.declared_structure;
-		}
-		return declared_values > other.declared_values;
+		return std::tie(legacy_casts, generality, cast_cost) <
+		       std::tie(other.legacy_casts, other.generality, other.cast_cost);
 	}
 	bool operator==(const FunctionRank &other) const {
-		return legacy_casts == other.legacy_casts && unconstrained_arguments == other.unconstrained_arguments &&
-		       cast_cost == other.cast_cost && variable_parameters == other.variable_parameters &&
-		       declared_structure == other.declared_structure && declared_values == other.declared_values;
+		return std::tie(legacy_casts, generality, cast_cost) ==
+		       std::tie(other.legacy_casts, other.generality, other.cast_cost);
 	}
 	bool operator!=(const FunctionRank &other) const {
 		return !(*this == other);
@@ -308,9 +221,15 @@ struct FunctionBinding {
 	FunctionRank rank;
 	//! The arguments the function is bound with
 	ArgumentLayout layout;
-	//! What the call determines the variables of the overload to be: the type of a type variable, the value of a
-	//! value variable, the elements of a pack. The return type follows from them
-	FunctionVariables variables;
+	//! What the call resolves the variables of the overload to, by their index: a type variable is a type, as a TYPE
+	//! value, a value variable a value, and a pack the tuple of its members - the struct, for a named pack. The
+	//! return type follows from them
+	vector<Value> variables;
+
+	//! What the call resolves a variable of the overload to, by its name
+	DUCKDB_API const Value &GetVariableValue(const Identifier &name) const;
+	//! The type a type variable is, or the tuple or struct of the members of a pack
+	DUCKDB_API LogicalType GetVariableType(const Identifier &name) const;
 
 private:
 	friend class FunctionBinder;

@@ -38,7 +38,6 @@ add_library_unity(
   table_function.cpp
   type_cache.cpp
   type_pattern.cpp
-  type_pack.cpp
   type_constructor.cpp
   window_function.cpp
   copy_blob.cpp)
