@@ -289,13 +289,13 @@ unique_ptr<FunctionData> HistogramBindFunction(BindAggregateFunctionInput &input
 
 AggregateFunctionSet HistogramFun::GetFunctions() {
 	AggregateFunctionSet fun;
-	AggregateFunction histogram_function("histogram",
-	                                     FunctionSignature()
-	                                         .AddVariable("T")
-	                                         .AddParameter("arg", TypeName::VARIABLE("T"))
-	                                         .SetReturnType(TypeName::MAP(TypeName::VARIABLE("T"), LogicalType::UBIGINT)),
-	                                     nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, HistogramBindFunction,
-	                                     nullptr);
+	AggregateFunction histogram_function(
+	    "histogram",
+	    FunctionSignature()
+	        .AddVariable("T")
+	        .AddParameter("arg", TypePattern::VARIABLE("T"))
+	        .SetReturnType(TypePattern::MAP(TypePattern::VARIABLE("T"), LogicalType::UBIGINT)),
+	    nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, HistogramBindFunction, nullptr);
 	fun.AddFunction(HistogramFun::BinnedHistogramFunction());
 	fun.AddFunction(histogram_function);
 	return fun;
@@ -305,8 +305,8 @@ AggregateFunction HistogramFun::GetHistogramUnorderedMap(LogicalType &type) {
 	AggregateFunction function("histogram",
 	                           FunctionSignature()
 	                               .AddVariable("T")
-	                               .AddParameter("arg", TypeName::VARIABLE("T"))
-	                               .SetReturnType(TypeName::MAP(TypeName::VARIABLE("T"), LogicalType::UBIGINT)),
+	                               .AddParameter("arg", TypePattern::VARIABLE("T"))
+	                               .SetReturnType(TypePattern::MAP(TypePattern::VARIABLE("T"), LogicalType::UBIGINT)),
 	                           nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, HistogramBindFunction<false>,
 	                           nullptr);
 	return function;

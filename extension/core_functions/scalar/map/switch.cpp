@@ -104,16 +104,17 @@ unique_ptr<Expression> SwitchBindExpression(FunctionBindExpressionInput &input) 
 } // namespace
 
 ScalarFunctionSet SwitchFun::GetFunctions() {
-	auto key_type = TypeName::VARIABLE("K");
-	auto val_type = TypeName::VARIABLE("V");
+	auto key_type = TypePattern::VARIABLE("K");
+	auto val_type = TypePattern::VARIABLE("V");
 	ScalarFunctionSet func_set;
 
 	// each variation is paired with the bind function matching the position of its MAP(K, V) parameter
-	vector<pair<vector<pair<Identifier, TypeName>>, bind_scalar_function_t>> function_variations = {
-	    {{{"key", key_type}, {"map", TypeName::MAP(key_type, val_type)}}, SwitchBindReturnType<1>},
-	    {{{"key", key_type}, {"map", TypeName::MAP(key_type, val_type)}, {"value", val_type}}, SwitchBindReturnType<1>},
-	    {{{"map", TypeName::MAP(key_type, val_type)}, {"value", val_type}}, SwitchBindReturnType<0>},
-	    {{{"map", TypeName::MAP(key_type, val_type)}}, SwitchBindReturnType<0>}};
+	vector<pair<vector<pair<Identifier, TypePattern>>, bind_scalar_function_t>> function_variations = {
+	    {{{"key", key_type}, {"map", TypePattern::MAP(key_type, val_type)}}, SwitchBindReturnType<1>},
+	    {{{"key", key_type}, {"map", TypePattern::MAP(key_type, val_type)}, {"value", val_type}},
+	     SwitchBindReturnType<1>},
+	    {{{"map", TypePattern::MAP(key_type, val_type)}, {"value", val_type}}, SwitchBindReturnType<0>},
+	    {{{"map", TypePattern::MAP(key_type, val_type)}}, SwitchBindReturnType<0>}};
 
 	for (const auto &variation : function_variations) {
 		auto switch_expression = ScalarFunction(vector<LogicalType> {}, val_type, nullptr, variation.second, nullptr);

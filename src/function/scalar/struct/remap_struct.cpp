@@ -664,10 +664,10 @@ ScalarFunction RemapStructFun::GetFunction() {
 	                         .AddVariable("U")
 	                         .AddVariable("V")
 	                         .AddVariable("W")
-	                         .AddParameter("input", TypeName::VARIABLE("T"))
-	                         .AddParameter("target_type", TypeName::VARIABLE("U"))
-	                         .AddParameter("mapping", TypeName::VARIABLE("V"))
-	                         .AddParameter("defaults", TypeName::VARIABLE("W"))
+	                         .AddParameter("input", TypePattern::VARIABLE("T"))
+	                         .AddParameter("target_type", TypePattern::VARIABLE("U"))
+	                         .AddParameter("mapping", TypePattern::VARIABLE("V"))
+	                         .AddParameter("defaults", TypePattern::VARIABLE("W"))
 	                         .SetReturnType(ReturnType::ANY(RemapStructReturnType)),
 	                     RemapStructFunction, RemapStructBind);
 	remap.SetNullHandling(FunctionNullHandling::SPECIAL_HANDLING);

@@ -156,7 +156,8 @@ void BoundTableFunction::FillNamedDefaults(ClientContext &context, named_argumen
 		if (entry != named_parameters.end()) {
 			result.insert(param.GetName(), std::move(entry->second));
 		} else if (param.HasDefaultValue()) {
-			result.insert(param.GetName(), FunctionBinder::CastToParameterType(context, *param.GetDefaultValue(), type));
+			result.insert(param.GetName(),
+			              FunctionBinder::CastToParameterType(context, *param.GetDefaultValue(), type));
 		}
 	}
 	if (result.empty()) {

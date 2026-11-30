@@ -31,7 +31,7 @@ static unique_ptr<Expression> BindTypeOfFunctionExpression(FunctionBindExpressio
 ScalarFunction TypeOfFun::GetFunction() {
 	auto fun = ScalarFunction(FunctionSignature()
 	                              .AddVariable("T")
-	                              .AddParameter("expression", TypeName::VARIABLE("T"))
+	                              .AddParameter("expression", TypePattern::VARIABLE("T"))
 	                              .SetReturnType(LogicalType::VARCHAR),
 	                          TypeOfFunction);
 	fun.SetNullHandling(FunctionNullHandling::SPECIAL_HANDLING);
@@ -72,7 +72,7 @@ static unique_ptr<Expression> BindGetTypeFunctionExpression(FunctionBindExpressi
 ScalarFunction GetTypeFun::GetFunction() {
 	auto fun = ScalarFunction(FunctionSignature()
 	                              .AddVariable("T")
-	                              .AddParameter("expression", TypeName::VARIABLE("T"))
+	                              .AddParameter("expression", TypePattern::VARIABLE("T"))
 	                              .SetReturnType(LogicalType::TYPE()),
 	                          GetTypeFunction, BindGetTypeFunction);
 	fun.SetNullHandling(FunctionNullHandling::SPECIAL_HANDLING);
@@ -142,8 +142,8 @@ ScalarFunction MakeTypeFun::GetFunction() {
 	fun.SetNullHandling(FunctionNullHandling::SPECIAL_HANDLING);
 	fun.SetBindExpressionCallback(BindMakeTypeFunctionExpression);
 	fun.GetProperties().SetRequiresExpressionNames(true);
-	fun.GetSignature().AddPack("T").AddArgs("args", TypeName::PACK("T"));
-	fun.GetSignature().AddNamedPack("KV").AddKwargs("kwargs", TypeName::NAMED_PACK("KV"));
+	fun.GetSignature().AddPack("T").AddArgs("args", TypePattern::PACK("T"));
+	fun.GetSignature().AddNamedPack("KV").AddKwargs("kwargs", TypePattern::NAMED_PACK("KV"));
 	return fun;
 }
 

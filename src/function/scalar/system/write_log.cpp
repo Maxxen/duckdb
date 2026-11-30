@@ -168,7 +168,7 @@ ScalarFunctionSet WriteLogFun::GetFunctions() {
 	ScalarFunction fun(FunctionSignature()
 	                       .AddParameter("string", LogicalType::VARCHAR)
 	                       .AddNamedPack("KV")
-	                       .AddKwargs("kwargs", TypeName::NAMED_PACK("KV"))
+	                       .AddKwargs("kwargs", TypePattern::NAMED_PACK("KV"))
 	                       .SetReturnType(ReturnType::ANY(WriteLogReturnType)),
 	                   WriteLogFunction, WriteLogBind, nullptr, nullptr, FunctionStability::VOLATILE);
 	fun.GetProperties().SetRequiresExpressionNames(true);

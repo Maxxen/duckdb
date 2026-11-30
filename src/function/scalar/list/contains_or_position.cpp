@@ -95,8 +95,8 @@ ScalarFunction ListContainsFun::GetFunction() {
 	auto fun = ScalarFunction({}, LogicalType::BOOLEAN, ListSearchFunction<bool>);
 	fun.GetSignature()
 	    .AddVariable("T")
-	    .AddParameter("list", TypeName::LIST(TypeName::VARIABLE("T")))
-	    .AddParameter("element", TypeName::VARIABLE("T"));
+	    .AddParameter("list", TypePattern::LIST(TypePattern::VARIABLE("T")))
+	    .AddParameter("element", TypePattern::VARIABLE("T"));
 	fun.SetNullHandling(FunctionNullHandling::SPECIAL_HANDLING);
 	fun.SetCollationHandling(FunctionCollationHandling::PUSH_COMBINABLE_COLLATIONS);
 	fun.SetFilterPruneCallback(ListContainsFilterPrune);
@@ -107,8 +107,8 @@ ScalarFunction ListPositionFun::GetFunction() {
 	auto fun = ScalarFunction({}, LogicalType::INTEGER, ListSearchFunction<int32_t, true>);
 	fun.GetSignature()
 	    .AddVariable("T")
-	    .AddParameter("list", TypeName::LIST(TypeName::VARIABLE("T")))
-	    .AddParameter("element", TypeName::VARIABLE("T"));
+	    .AddParameter("list", TypePattern::LIST(TypePattern::VARIABLE("T")))
+	    .AddParameter("element", TypePattern::VARIABLE("T"));
 	fun.SetNullHandling(FunctionNullHandling::SPECIAL_HANDLING);
 	fun.SetCollationHandling(FunctionCollationHandling::PUSH_COMBINABLE_COLLATIONS);
 	fun.SetStatisticsCallback(ListPositionPropagateStats);

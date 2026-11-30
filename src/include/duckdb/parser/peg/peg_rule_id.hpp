@@ -380,7 +380,7 @@ enum class PEGRuleId : uint32_t {
 	ColIdOrString,
 	TypeFuncName,
 	TypeFuncKeyword,
-	TypeName,
+	TypePattern,
 	ColLabel,
 	ColLabelOrString,
 	ColLabelIdentifier,

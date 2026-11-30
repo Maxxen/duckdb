@@ -346,12 +346,12 @@ void TestVectorTypesFun::RegisterFunction(BuiltinFunctions &set) {
 	TableFunction test_vector_types("test_vector_types",
 	                                FunctionSignature()
 	                                    .AddVariable("T")
-	                                    .AddPositionalOnly("column", TypeName::VARIABLE("T"))
+	                                    .AddPositionalOnly("column", TypePattern::VARIABLE("T"))
 	                                    .SetReturnType(ReturnType::TABLE()),
 	                                TestVectorTypesFunction, TestVectorTypesBind, TestVectorTypesInit);
 	test_vector_types.GetSignature()
 	    .AddPack("A")
-	    .AddArgs("args", TypeName::PACK("A"))
+	    .AddArgs("args", TypePattern::PACK("A"))
 	    .WithTypedKwargs("options", [](TypedKwargs &options) { options.Add("all_flat", LogicalType::BOOLEAN); });
 	test_vector_types.table_scan_progress = TestVectorTypesProgress;
 

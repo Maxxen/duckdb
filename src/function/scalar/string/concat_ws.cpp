@@ -170,9 +170,9 @@ ScalarFunction ConcatWsFun::GetFunction() {
 	                         FunctionSignature()
 	                             .AddVariable("T")
 	                             .AddParameter("separator", LogicalType::VARCHAR)
-	                             .AddParameter("string", TypeName::VARIABLE("T"))
+	                             .AddParameter("string", TypePattern::VARIABLE("T"))
 	                             .AddPack("A")
-	                             .AddArgs("args", TypeName::PACK("A"))
+	                             .AddArgs("args", TypePattern::PACK("A"))
 	                             .SetReturnType(LogicalType::VARCHAR),
 	                         ConcatWSFunction, BindConcatWSFunction);
 	concat_ws.SetNullHandling(FunctionNullHandling::SPECIAL_HANDLING);

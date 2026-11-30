@@ -808,7 +808,7 @@ AggregateFunctionSet AvgFun::GetFunctions() {
 	    FunctionSignature()
 	        .AddVariable("W", TypeVariable::Kind::INTEGER)
 	        .AddVariable("S", TypeVariable::Kind::INTEGER)
-	        .AddParameter("x", TypeName::DECIMAL(TypeName::VARIABLE("W"), TypeName::VARIABLE("S")))
+	        .AddParameter("x", TypePattern::DECIMAL(TypePattern::VARIABLE("W"), TypePattern::VARIABLE("S")))
 	        .SetReturnType(LogicalType::DOUBLE),
 	    nullptr, nullptr, nullptr, nullptr, nullptr, FunctionNullHandling::DEFAULT_NULL_HANDLING, nullptr,
 	    BindDecimalAvg);

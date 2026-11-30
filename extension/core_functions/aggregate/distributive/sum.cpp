@@ -458,13 +458,14 @@ bool TryUseNoOverflowSum(BoundAggregateFunction &function, bool checked) {
 
 AggregateFunction GetSumAggregateNoOverflowDecimal() {
 	// the bind selects the decimal the sum is returned as
-	AggregateFunction aggr(FunctionSignature()
-	                           .AddVariable("W", TypeVariable::Kind::INTEGER)
-	                           .AddVariable("S", TypeVariable::Kind::INTEGER)
-	                           .AddParameter("arg", TypeName::DECIMAL(TypeName::VARIABLE("W"), TypeName::VARIABLE("S")))
-	                           .SetReturnType(ReturnType::ANY()),
-	                       nullptr, nullptr, nullptr, nullptr, nullptr, FunctionNullHandling::DEFAULT_NULL_HANDLING,
-	                       AggregateFunction::NoClusterUpdate(), SumNoOverflowBind);
+	AggregateFunction aggr(
+	    FunctionSignature()
+	        .AddVariable("W", TypeVariable::Kind::INTEGER)
+	        .AddVariable("S", TypeVariable::Kind::INTEGER)
+	        .AddParameter("arg", TypePattern::DECIMAL(TypePattern::VARIABLE("W"), TypePattern::VARIABLE("S")))
+	        .SetReturnType(ReturnType::ANY()),
+	    nullptr, nullptr, nullptr, nullptr, nullptr, FunctionNullHandling::DEFAULT_NULL_HANDLING,
+	    AggregateFunction::NoClusterUpdate(), SumNoOverflowBind);
 	aggr.SetSerializeCallback(SumNoOverflowSerialize);
 	aggr.SetDeserializeCallback(SumNoOverflowDeserialize);
 	return aggr;
@@ -849,7 +850,7 @@ AggregateFunctionSet SumFun::GetFunctions() {
 	    FunctionSignature()
 	        .AddVariable("W", TypeVariable::Kind::INTEGER)
 	        .AddVariable("S", TypeVariable::Kind::INTEGER)
-	        .AddParameter("arg", TypeName::DECIMAL(TypeName::VARIABLE("W"), TypeName::VARIABLE("S")))
+	        .AddParameter("arg", TypePattern::DECIMAL(TypePattern::VARIABLE("W"), TypePattern::VARIABLE("S")))
 	        .SetReturnType(ReturnType::ANY(DecimalSumReturnType)),
 	    nullptr, nullptr, nullptr, nullptr, nullptr, FunctionNullHandling::DEFAULT_NULL_HANDLING, nullptr,
 	    BindDecimalSum);

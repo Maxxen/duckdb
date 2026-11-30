@@ -326,8 +326,8 @@ static unique_ptr<FunctionData> DecimalDivisionBind(BindScalarFunctionInput &inp
 ScalarFunctionSet DecimalDivisionFun::GetFunctions() {
 	ScalarFunctionSet set("decimal_division");
 	// each operand is a decimal of its own width and scale
-	auto x_type = TypeName::DECIMAL(TypeName::VARIABLE("W1"), TypeName::VARIABLE("S1"));
-	auto y_type = TypeName::DECIMAL(TypeName::VARIABLE("W2"), TypeName::VARIABLE("S2"));
+	auto x_type = TypePattern::DECIMAL(TypePattern::VARIABLE("W1"), TypePattern::VARIABLE("S1"));
+	auto y_type = TypePattern::DECIMAL(TypePattern::VARIABLE("W2"), TypePattern::VARIABLE("S2"));
 	FunctionSignature operands;
 	for (auto variable : {"W1", "S1", "W2", "S2"}) {
 		operands.AddVariable(variable, TypeVariable::Kind::INTEGER);

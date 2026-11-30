@@ -65,7 +65,7 @@ static void AliasFunction(DataChunk &args, ExpressionState &state, Vector &resul
 ScalarFunction AliasFun::GetFunction() {
 	auto fun = ScalarFunction(FunctionSignature()
 	                              .AddVariable("T")
-	                              .AddParameter("expr", TypeName::VARIABLE("T"))
+	                              .AddParameter("expr", TypePattern::VARIABLE("T"))
 	                              .SetReturnType(LogicalType::VARCHAR),
 	                          AliasFunction, AliasBind);
 	fun.SetNullHandling(FunctionNullHandling::SPECIAL_HANDLING);

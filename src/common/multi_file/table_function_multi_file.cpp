@@ -463,7 +463,7 @@ unique_ptr<BaseFileReaderOptions> TableFunctionMultiFileWrapper::InitializeOptio
 	return make_uniq<TableFunctionFileReaderOptions>();
 }
 
-optional<pair<Identifier, TypeName>> TableFunctionMultiFileWrapper::GetDeclaredOption(const Identifier &key) const {
+optional<pair<Identifier, TypePattern>> TableFunctionMultiFileWrapper::GetDeclaredOption(const Identifier &key) const {
 	auto &signature = function.GetSignature();
 	auto index = signature.GetParameterIndexByName(key);
 	if (index.IsValid()) {

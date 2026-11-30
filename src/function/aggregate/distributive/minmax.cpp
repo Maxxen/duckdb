@@ -418,7 +418,7 @@ static unique_ptr<FunctionExpression> MinMaxUnbind(AggregateFunctionUnbindInput 
 
 template <class OP, class OP_STRING, class OP_VECTOR>
 AggregateFunction GetMinMaxOperator(const string &name) {
-	auto type = TypeName::VARIABLE("T");
+	auto type = TypePattern::VARIABLE("T");
 	AggregateFunction fun(Identifier(name),
 	                      FunctionSignature().AddVariable("T").AddParameter("arg", type).SetReturnType(type), nullptr,
 	                      nullptr, nullptr, nullptr, nullptr, nullptr, BindMinMax<OP, OP_STRING, OP_VECTOR>);
@@ -587,12 +587,12 @@ unique_ptr<FunctionData> MinMaxNBind(BindAggregateFunctionInput &input) {
 
 template <class COMPARATOR>
 AggregateFunction GetMinMaxNFunction() {
-	auto type = TypeName::VARIABLE("T");
+	auto type = TypePattern::VARIABLE("T");
 	AggregateFunction fun(FunctionSignature()
 	                          .AddVariable("T")
 	                          .AddParameter("arg", type)
 	                          .AddParameter("n", LogicalType::BIGINT)
-	                          .SetReturnType(TypeName::LIST(type)),
+	                          .SetReturnType(TypePattern::LIST(type)),
 	                      nullptr, nullptr, nullptr, nullptr, nullptr, FunctionNullHandling::DEFAULT_NULL_HANDLING,
 	                      nullptr, MinMaxNBind<COMPARATOR>, nullptr);
 	fun.SetUnbindCallback(MinMaxUnbind);

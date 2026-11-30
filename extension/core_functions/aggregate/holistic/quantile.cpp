@@ -917,7 +917,8 @@ static AggregateFunction GetContinuousQuantileOverload(const LogicalType &type) 
 }
 
 template <class OP>
-static AggregateFunction EmptyQuantileFunction(TypeName input, const ReturnType &result, const LogicalType &extra_arg,
+static AggregateFunction EmptyQuantileFunction(TypePattern input, const ReturnType &result,
+                                               const LogicalType &extra_arg,
                                                FunctionSignature signature = FunctionSignature()) {
 	AggregateFunction fun(signature.AddParameter("x", std::move(input)).SetReturnType(result), nullptr, nullptr,
 	                      nullptr, nullptr, nullptr, nullptr, OP::Bind);
@@ -933,7 +934,7 @@ static AggregateFunction EmptyQuantileFunction(TypeName input, const ReturnType 
 
 AggregateFunctionSet MedianFun::GetFunctions() {
 	AggregateFunctionSet set("median");
-	set.AddFunction(EmptyQuantileFunction<MedianFunction>(TypeName::VARIABLE("T"), ReturnType::ANY(MedianReturnType),
+	set.AddFunction(EmptyQuantileFunction<MedianFunction>(TypePattern::VARIABLE("T"), ReturnType::ANY(MedianReturnType),
 	                                                      LogicalTypeId::INVALID,
 	                                                      FunctionSignature().AddVariable("T")));
 	return set;
@@ -942,13 +943,13 @@ AggregateFunctionSet MedianFun::GetFunctions() {
 AggregateFunctionSet QuantileDiscFun::GetFunctions() {
 	AggregateFunctionSet set("quantile_disc");
 	const auto any_type = FunctionSignature().AddVariable("T");
-	set.AddFunction(EmptyQuantileFunction<DiscreteQuantileFunction>(TypeName::VARIABLE("T"), TypeName::VARIABLE("T"),
-	                                                                LogicalType::DOUBLE, any_type));
+	set.AddFunction(EmptyQuantileFunction<DiscreteQuantileFunction>(
+	    TypePattern::VARIABLE("T"), TypePattern::VARIABLE("T"), LogicalType::DOUBLE, any_type));
 	set.AddFunction(EmptyQuantileFunction<DiscreteQuantileListFunction>(
-	    TypeName::VARIABLE("T"), TypeName::LIST(TypeName::VARIABLE("T")), LogicalType::LIST(LogicalType::DOUBLE),
-	    any_type));
+	    TypePattern::VARIABLE("T"), TypePattern::LIST(TypePattern::VARIABLE("T")),
+	    LogicalType::LIST(LogicalType::DOUBLE), any_type));
 	// this function is here for deserialization - it cannot be called by users
-	set.AddFunction(EmptyQuantileFunction<DiscreteQuantileFunction>(TypeName::VARIABLE("T"), ReturnType::ANY(),
+	set.AddFunction(EmptyQuantileFunction<DiscreteQuantileFunction>(TypePattern::VARIABLE("T"), ReturnType::ANY(),
 	                                                                LogicalType::INVALID, any_type));
 	return set;
 }
@@ -964,11 +965,11 @@ AggregateFunctionSet QuantileContFun::GetFunctions() {
 	AggregateFunctionSet quantile_cont("quantile_cont");
 	const auto any_decimal =
 	    FunctionSignature().AddVariable("W", TypeVariable::Kind::INTEGER).AddVariable("S", TypeVariable::Kind::INTEGER);
-	const auto decimal_type = TypeName::DECIMAL(TypeName::VARIABLE("W"), TypeName::VARIABLE("S"));
+	const auto decimal_type = TypePattern::DECIMAL(TypePattern::VARIABLE("W"), TypePattern::VARIABLE("S"));
 	quantile_cont.AddFunction(EmptyQuantileFunction<ContinuousQuantileDecimalFunction<false>>(
 	    decimal_type, decimal_type, LogicalType::DOUBLE, any_decimal));
 	quantile_cont.AddFunction(EmptyQuantileFunction<ContinuousQuantileDecimalFunction<true>>(
-	    decimal_type, TypeName::LIST(decimal_type), LogicalType::LIST(LogicalType::DOUBLE), any_decimal));
+	    decimal_type, TypePattern::LIST(decimal_type), LogicalType::LIST(LogicalType::DOUBLE), any_decimal));
 	for (const auto &type : GetContinuousQuantileTypes()) {
 		quantile_cont.AddFunction(GetContinuousQuantileOverload<false>(type));
 		quantile_cont.AddFunction(GetContinuousQuantileOverload<true>(type));

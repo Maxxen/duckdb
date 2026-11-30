@@ -27,7 +27,7 @@ TableIndex GetMaxTableIndex(LogicalOperator &op) {
 //! When deserializing a plan, if we realize that a function expression has changed its return type (i.e. our version
 //! of the function in our local catalog returns something else than what the plan serialized as the return type) the
 //! deserializer will insert a cast, wrapping the result of the function expression to the expected type. However this
-//! breaks aggregate and window operators, which only expect aggregates and window expression, so such casts are 
+//! breaks aggregate and window operators, which only expect aggregates and window expression, so such casts are
 //! hoisted into a projection above the operator
 static void HoistResultCasts(Binder &binder, unique_ptr<LogicalOperator> &root, unique_ptr<LogicalOperator> &op) {
 	for (auto &child : op->children) {

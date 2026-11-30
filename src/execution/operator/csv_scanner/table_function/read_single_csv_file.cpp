@@ -508,7 +508,7 @@ TableFunction ReadCSVTableFunction::GetSingleFileFunction() {
 	TableFunction read_csv("read_single_csv_file",
 	                       FunctionSignature()
 	                           .AddVariable("T")
-	                           .AddPositionalOnly("file", TypeName::VARIABLE("T"))
+	                           .AddPositionalOnly("file", TypePattern::VARIABLE("T"))
 	                           .SetReturnType(ReturnType::TABLE()),
 	                       ReadSingleCSVFileFunction, ReadSingleCSVFileBind, ReadSingleCSVFileInitGlobal,
 	                       ReadSingleCSVFileInitLocal);

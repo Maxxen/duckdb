@@ -1529,7 +1529,7 @@ ParquetBloomProbeFunction::ParquetBloomProbeFunction()
                         .AddVariable("T")
                         .AddPositionalOnly("path", LogicalType::VARCHAR)
                         .AddPositionalOnly("column_name", LogicalType::VARCHAR)
-                        .AddPositionalOnly("value", TypeName::VARIABLE("T"))
+                        .AddPositionalOnly("value", TypePattern::VARIABLE("T"))
                         .SetReturnType(ReturnType::TABLE()),
                     ParquetMetaDataOperator::Function,
                     ParquetMetaDataOperator::Bind<ParquetMetadataOperatorType::BLOOM_PROBE>,

@@ -139,10 +139,10 @@ ScalarFunctionSet RepeatFun::GetFunctions() {
 	blob_fun.GetSignature().AddParameter("blob", LogicalType::BLOB).AddParameter("count", LogicalType::BIGINT);
 	repeat.AddFunction(blob_fun);
 
-	ScalarFunction list_fun({}, TypeName::LIST(TypeName::VARIABLE("T")), RepeatListFunction);
+	ScalarFunction list_fun({}, TypePattern::LIST(TypePattern::VARIABLE("T")), RepeatListFunction);
 	list_fun.GetSignature()
 	    .AddVariable("T")
-	    .AddParameter("list", TypeName::LIST(TypeName::VARIABLE("T")))
+	    .AddParameter("list", TypePattern::LIST(TypePattern::VARIABLE("T")))
 	    .AddParameter("count", LogicalType::BIGINT);
 	repeat.AddFunction(list_fun);
 

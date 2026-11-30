@@ -489,7 +489,7 @@ ScalarFunction BloomFilterScalarFun::GetFunction() {
 	ScalarFunction func(NAME,
 	                    FunctionSignature()
 	                        .AddVariable("T")
-	                        .AddParameter("col", TypeName::VARIABLE("T"))
+	                        .AddParameter("col", TypePattern::VARIABLE("T"))
 	                        .SetReturnType(LogicalType::BOOLEAN),
 	                    nullptr, TableFilterFunctions::Bind);
 	func.SetInitStateCallback(BloomFilterInitLocalState);

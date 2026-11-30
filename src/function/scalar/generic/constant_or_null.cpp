@@ -91,11 +91,11 @@ ScalarFunction ConstantOrNullFun::GetFunction() {
 	                   FunctionSignature()
 	                       .AddVariable("T")
 	                       .AddVariable("U")
-	                       .AddParameter("arg1", TypeName::VARIABLE("T"))
-	                       .AddParameter("arg2", TypeName::VARIABLE("U"))
+	                       .AddParameter("arg1", TypePattern::VARIABLE("T"))
+	                       .AddParameter("arg2", TypePattern::VARIABLE("U"))
 	                       .AddPack("A")
-	                       .AddArgs("args", TypeName::PACK("A"))
-	                       .SetReturnType(TypeName::VARIABLE("T")),
+	                       .AddArgs("args", TypePattern::PACK("A"))
+	                       .SetReturnType(TypePattern::VARIABLE("T")),
 	                   ConstantOrNullFunction, ConstantOrNullBind);
 	return fun;
 }

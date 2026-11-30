@@ -219,7 +219,7 @@ void EnableLoggingFun::RegisterFunction(BuiltinFunctions &set) {
 
 	enable_fun.GetSignature()
 	    .AddPack("T")
-	    .AddArgs("args", TypeName::PACK("T"))
+	    .AddArgs("args", TypePattern::PACK("T"))
 	    .AddKeywordOnly("level", LogicalType::VARCHAR, Value("INFO"))
 	    .WithTypedKwargs("options", [](TypedKwargs &options) {
 		    options.Add("storage", LogicalType::VARCHAR)

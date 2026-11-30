@@ -183,7 +183,7 @@ static scalar_function_t GetArrayFoldFunction(const LogicalType &type) {
 template <class OP>
 static void AddArrayFoldFunction(ScalarFunctionSet &set, const LogicalType &type) {
 	// both arrays are of one size, whatever it is
-	TypeName array(Identifier("ARRAY"), {TypeName(type), TypeName(Identifier("N"))});
+	TypePattern array(Identifier("ARRAY"), {TypePattern(type), TypePattern(Identifier("N"))});
 	ScalarFunction func(FunctionSignature()
 	                        .AddVariable("N", TypeVariable::Kind::INTEGER)
 	                        .AddParameter("array1", array)

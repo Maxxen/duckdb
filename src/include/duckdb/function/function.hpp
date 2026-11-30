@@ -20,7 +20,7 @@
 #include "duckdb/common/optional_ptr.hpp"
 #include "duckdb/common/cow_ptr.hpp"
 #include "duckdb/parser/qualified_name.hpp"
-#include "duckdb/function/type_name.hpp"
+#include "duckdb/function/type_pattern.hpp"
 
 namespace duckdb {
 class CatalogEntry;
@@ -140,8 +140,11 @@ struct FunctionParameters {
 class TypeVariable {
 public:
 	enum class Kind : uint8_t { TYPE = 0, INTEGER, STRING };
-	//! How many types (or values) the variable stands for - a type name that uses it says the same, see TypeName
-	using Multiplicity = TypeMultiplicity;
+	//! How many types (or values) the variable stands for
+	//! SINGLE          -> one
+	//! POSITIONAL_PACK -> "*T", any number in order
+	//! NAMED_PACK      -> "**KV", any number, each with a label
+	enum class Multiplicity : uint8_t { SINGLE = 0, POSITIONAL_PACK, NAMED_PACK };
 
 	explicit TypeVariable(Identifier name_p, Kind kind_p = Kind::TYPE,
 	                      Multiplicity multiplicity_p = Multiplicity::SINGLE)
@@ -217,7 +220,7 @@ class FunctionSignature;
 
 class FunctionParameter {
 public:
-	FunctionParameter(Identifier name, TypeName type, optional<Value> value = {},
+	FunctionParameter(Identifier name, TypePattern type, optional<Value> value = {},
 	                  FunctionParameterKind kind = FunctionParameterKind::STANDARD)
 	    : name(std::move(name)), type(std::move(type)), kind(kind) {
 		if (value) {
@@ -229,7 +232,7 @@ public:
 
 	//! A positional-only parameter declared without a name. It is named "col<index>" internally, as every parameter
 	//! needs one, but prints as its bare type: the name was never declared, so a caller cannot use it
-	static FunctionParameter Unnamed(TypeName type, idx_t index) {
+	static FunctionParameter Unnamed(TypePattern type, idx_t index) {
 		FunctionParameter result(Identifier(StringUtil::Format("col%d", index)), std::move(type), {},
 		                         FunctionParameterKind::POSITIONAL_ONLY);
 		result.named = false;
@@ -254,7 +257,7 @@ public:
 	}
 
 	//! The name of the type the parameter declares - it is bound to a type when a call is bound to the function
-	auto GetTypeName() const -> const TypeName & {
+	auto GetTypeName() const -> const TypePattern & {
 		return type;
 	}
 
@@ -288,7 +291,7 @@ private:
 	friend class FunctionSignature;
 
 	Identifier name;
-	TypeName type;
+	TypePattern type;
 	shared_ptr<Value> default_value;
 	FunctionParameterKind kind;
 	bool named = true;
@@ -297,14 +300,14 @@ private:
 //! An option a function receives through its "**kwargs" parameter
 class TypedKwarg {
 public:
-	TypedKwarg(Identifier name, TypeName type);
+	TypedKwarg(Identifier name, TypePattern type);
 
 	//! The name the function receives the option under
 	Identifier name;
 	//! Other names a caller can pass the option by
 	vector<Identifier> aliases;
 	//! The name of the type a passed value is cast to - ANY passes it through as-is, for the function to check
-	TypeName type;
+	TypePattern type;
 
 public:
 	DUCKDB_API bool operator==(const TypedKwarg &other) const;
@@ -372,17 +375,17 @@ public:
 		} else if (type_p.id() == LogicalTypeId::INVALID) {
 			kind = Kind::NONE;
 		} else {
-			type = TypeName(type_p);
+			type = TypePattern(type_p);
 		}
 	}
 	// NOLINTNEXTLINE: allow implicit construction
 	ReturnType(LogicalTypeId type_id) : ReturnType(LogicalType(type_id)) {
 	}
 	// NOLINTNEXTLINE: allow implicit construction
-	ReturnType(TypeName type_p) : kind(Kind::TYPE), type(std::move(type_p)) {
+	ReturnType(TypePattern type_p) : kind(Kind::TYPE), type(std::move(type_p)) {
 	}
 
-	static auto TYPE(TypeName type) -> ReturnType {
+	static auto TYPE(TypePattern type) -> ReturnType {
 		return ReturnType(std::move(type));
 	}
 	static auto TABLE() -> ReturnType {
@@ -405,7 +408,7 @@ public:
 		return kind;
 	}
 	//! The name of the type the function declares - it is bound to a type when a call is bound to the function
-	auto GetTypeName() const -> const TypeName & {
+	auto GetTypeName() const -> const TypePattern & {
 		D_ASSERT(kind == Kind::TYPE);
 		return *type;
 	}
@@ -434,11 +437,13 @@ public:
 	DUCKDB_API bool operator!=(const ReturnType &other) const;
 
 private:
+	friend class FunctionSignature;
+
 	explicit ReturnType(Kind kind) : kind(kind) {
 	}
 
 	Kind kind;
-	optional<TypeName> type;
+	optional<TypePattern> type;
 	resolve_return_type_t resolver = nullptr;
 };
 
@@ -448,6 +453,7 @@ public:
 
 	FunctionSignature(vector<FunctionParameter> parameters_p, ReturnType return_type_p)
 	    : parameters(std::move(parameters_p)), return_type(std::move(return_type_p)) {
+		ResolveTypes();
 	}
 	FunctionSignature(vector<LogicalType> arguments, ReturnType return_type_p) {
 		for (auto &arg : arguments) {
@@ -490,6 +496,9 @@ public:
 	}
 	auto SetReturnType(ReturnType return_type_p) -> FunctionSignature & {
 		return_type = std::move(return_type_p);
+		if (return_type.type) {
+			return_type.type = return_type.type->Resolve(variables);
+		}
 		return *this;
 	}
 	auto SetReturnType(const LogicalType &type) -> FunctionSignature & {
@@ -500,8 +509,8 @@ public:
 	}
 
 	//! Changes the type a parameter declares
-	auto SetParameterType(idx_t index, TypeName type) -> void {
-		parameters[index].type = std::move(type);
+	auto SetParameterType(idx_t index, TypePattern type) -> void {
+		parameters[index].type = type.Resolve(variables);
 	}
 
 	//! The variables the signature declares
@@ -526,15 +535,15 @@ public:
 		return AddConstraint(std::move(name), constraint);
 	}
 	//! Declares a pack of types "*name": the types a type takes in order, e.g. those of TUPLE(*T), or the types of
-	//! the arguments "*args" receives. A type name uses it as TypeName::PACK(name)
+	//! the arguments "*args" receives. A type name uses it as TypePattern::PACK(name)
 	DUCKDB_API auto AddPack(Identifier name) -> FunctionSignature &;
 	//! Declares a pack of labelled types "**name": the types a type takes by name, e.g. those of STRUCT(**KV), or
-	//! the types of the arguments "**kwargs" receives. A type name uses it as TypeName::NAMED_PACK(name)
+	//! the types of the arguments "**kwargs" receives. A type name uses it as TypePattern::NAMED_PACK(name)
 	DUCKDB_API auto AddNamedPack(Identifier name) -> FunctionSignature &;
 	//! Constrains a type variable to types of a kind
 	DUCKDB_API auto AddConstraint(Identifier variable, LogicalTypeId kind) -> FunctionSignature &;
 	//! Whether a type of this signature takes an argument of any type as it is: ANY, or an unconstrained type variable
-	DUCKDB_API bool AcceptsAnyType(const TypeName &type) const;
+	DUCKDB_API bool AcceptsAnyType(const TypePattern &type) const;
 	//! Whether the signature declares a return type that is complete as it is: a type that uses none of the variables
 	//! of the signature and no ANY, so that it is the same for every call
 	DUCKDB_API bool HasCompleteReturnType() const;
@@ -543,7 +552,8 @@ public:
 	//! value variable is what the arguments say it is
 	DUCKDB_API bool HasDeterminedReturnType() const;
 	//! Whether a type of this signature and a type of another one declare the same type
-	DUCKDB_API bool IsSameType(const TypeName &type, const FunctionSignature &other, const TypeName &other_type) const;
+	DUCKDB_API bool IsSameType(const TypePattern &type, const FunctionSignature &other,
+	                           const TypePattern &other_type) const;
 
 	auto IsVariadic() const -> bool {
 		for (auto &param : parameters) {
@@ -597,27 +607,27 @@ public:
 	}
 
 	//! Adds a parameter of the type of the given name
-	auto AddParameter(Identifier name, TypeName type, optional<Value> default_value = {},
+	auto AddParameter(Identifier name, TypePattern type, optional<Value> default_value = {},
 	                  FunctionParameterKind kind = FunctionParameterKind::STANDARD) -> FunctionSignature & {
-		parameters.emplace_back(std::move(name), std::move(type), std::move(default_value), kind);
+		parameters.emplace_back(std::move(name), type.Resolve(variables), std::move(default_value), kind);
 		return *this;
 	}
 	//! Adds a positional-only parameter declared without a name, see FunctionParameter::Unnamed
-	auto AddParameter(TypeName type) -> FunctionSignature & {
-		parameters.push_back(FunctionParameter::Unnamed(std::move(type), parameters.size()));
+	auto AddParameter(TypePattern type) -> FunctionSignature & {
+		parameters.push_back(FunctionParameter::Unnamed(type.Resolve(variables), parameters.size()));
 		return *this;
 	}
-	auto AddKeywordOnly(Identifier name, TypeName type, optional<Value> default_value = {}) -> FunctionSignature & {
+	auto AddKeywordOnly(Identifier name, TypePattern type, optional<Value> default_value = {}) -> FunctionSignature & {
 		return AddParameter(std::move(name), std::move(type), std::move(default_value),
 		                    FunctionParameterKind::KEYWORD_ONLY);
 	}
-	auto AddPositionalOnly(Identifier name, TypeName type) -> FunctionSignature & {
+	auto AddPositionalOnly(Identifier name, TypePattern type) -> FunctionSignature & {
 		return AddParameter(std::move(name), std::move(type), {}, FunctionParameterKind::POSITIONAL_ONLY);
 	}
-	auto AddArgs(Identifier name, TypeName type) -> FunctionSignature & {
+	auto AddArgs(Identifier name, TypePattern type) -> FunctionSignature & {
 		return AddParameter(std::move(name), std::move(type), {}, FunctionParameterKind::VAR_POSITIONAL);
 	}
-	auto AddKwargs(Identifier name, TypeName type) -> FunctionSignature & {
+	auto AddKwargs(Identifier name, TypePattern type) -> FunctionSignature & {
 		return AddParameter(std::move(name), std::move(type), {}, FunctionParameterKind::VAR_KEYWORD);
 	}
 
@@ -678,6 +688,8 @@ private:
 	//! Declares a variable, or finds it declared the same way already
 	auto DeclareVariable(Identifier name, TypeVariable::Kind kind, TypeVariable::Multiplicity multiplicity)
 	    -> FunctionSignature &;
+	//! Resolves the types of the signature against the variables it declares, see TypePattern::Resolve
+	DUCKDB_API void ResolveTypes();
 	//! Checks how the types of the signature use its variables, see Verify
 	void VerifyVariableUses() const;
 

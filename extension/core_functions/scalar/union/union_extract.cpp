@@ -106,7 +106,7 @@ unique_ptr<FunctionData> UnionExtractBind(BindScalarFunctionInput &input) {
 ScalarFunction UnionExtractFun::GetFunction() {
 	ScalarFunction fun(FunctionSignature()
 	                       .AddNamedPack("KV")
-	                       .AddParameter("union", TypeName(Identifier("UNION"), {TypeName::NAMED_PACK("KV")}))
+	                       .AddParameter("union", TypePattern(Identifier("UNION"), {TypePattern::NAMED_PACK("KV")}))
 	                       .AddParameter("tag", LogicalType::VARCHAR)
 	                       .SetReturnType(ReturnType::ANY(UnionExtractReturnType)),
 	                   UnionExtractFunction, UnionExtractBind);

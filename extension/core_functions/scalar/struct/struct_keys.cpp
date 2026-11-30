@@ -64,7 +64,7 @@ static unique_ptr<FunctionData> StructKeysBind(BindScalarFunctionInput &input) {
 ScalarFunction StructKeysFun::GetFunction() {
 	ScalarFunction func(FunctionSignature()
 	                        .AddNamedPack("KV")
-	                        .AddParameter("struct", TypeName(Identifier("STRUCT"), {TypeName::NAMED_PACK("KV")}))
+	                        .AddParameter("struct", TypePattern(Identifier("STRUCT"), {TypePattern::NAMED_PACK("KV")}))
 	                        .SetReturnType(LogicalType::LIST(LogicalType::VARCHAR)),
 	                    StructKeysFunction, StructKeysBind);
 	return func;

@@ -167,8 +167,8 @@ ScalarFunction ListHasAnyFun::GetFunction() {
 	ScalarFunction fun({}, LogicalType::BOOLEAN, ListHasAnyFunction);
 	fun.GetSignature()
 	    .AddVariable("T")
-	    .AddParameter("list1", TypeName::LIST(TypeName::VARIABLE("T")))
-	    .AddParameter("list2", TypeName::LIST(TypeName::VARIABLE("T")));
+	    .AddParameter("list1", TypePattern::LIST(TypePattern::VARIABLE("T")))
+	    .AddParameter("list2", TypePattern::LIST(TypePattern::VARIABLE("T")));
 	fun.SetCollationHandling(FunctionCollationHandling::PUSH_COMBINABLE_COLLATIONS);
 	return fun;
 }
@@ -177,8 +177,8 @@ ScalarFunction ListHasAllFun::GetFunction() {
 	ScalarFunction fun({}, LogicalType::BOOLEAN, ListHasAllFunction);
 	fun.GetSignature()
 	    .AddVariable("T")
-	    .AddParameter("list1", TypeName::LIST(TypeName::VARIABLE("T")))
-	    .AddParameter("list2", TypeName::LIST(TypeName::VARIABLE("T")));
+	    .AddParameter("list1", TypePattern::LIST(TypePattern::VARIABLE("T")))
+	    .AddParameter("list2", TypePattern::LIST(TypePattern::VARIABLE("T")));
 	fun.SetCollationHandling(FunctionCollationHandling::PUSH_COMBINABLE_COLLATIONS);
 	return fun;
 }

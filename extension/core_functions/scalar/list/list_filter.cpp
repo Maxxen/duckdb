@@ -39,7 +39,7 @@ static LogicalType ListFilterBindLambda(ClientContext &context, const vector<Log
 
 ScalarFunction ListFilterFun::GetFunction() {
 	// the elements that pass the filter are a list of the type that goes in
-	auto list_type = TypeName::LIST(TypeName::VARIABLE("T"));
+	auto list_type = TypePattern::LIST(TypePattern::VARIABLE("T"));
 	ScalarFunction fun(FunctionSignature()
 	                       .AddVariable("T")
 	                       .AddParameter("list", list_type)

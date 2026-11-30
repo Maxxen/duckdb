@@ -34,8 +34,8 @@ ScalarFunction CanCastImplicitlyFun::GetFunction() {
 	auto fun = ScalarFunction(FunctionSignature()
 	                              .AddVariable("T")
 	                              .AddVariable("U")
-	                              .AddParameter("source_type", TypeName::VARIABLE("T"))
-	                              .AddParameter("target_type", TypeName::VARIABLE("U"))
+	                              .AddParameter("source_type", TypePattern::VARIABLE("T"))
+	                              .AddParameter("target_type", TypePattern::VARIABLE("U"))
 	                              .SetReturnType(LogicalType::BOOLEAN),
 	                          CanCastImplicitlyFunction);
 	fun.SetNullHandling(FunctionNullHandling::SPECIAL_HANDLING);

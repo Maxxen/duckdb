@@ -9,9 +9,9 @@ static void HashFunction(DataChunk &args, ExpressionState &state, Vector &result
 ScalarFunction HashFun::GetFunction() {
 	auto hash_fun = ScalarFunction(FunctionSignature()
 	                                   .AddVariable("T")
-	                                   .AddParameter("value", TypeName::VARIABLE("T"))
+	                                   .AddParameter("value", TypePattern::VARIABLE("T"))
 	                                   .AddPack("A")
-	                                   .AddArgs("args", TypeName::PACK("A"))
+	                                   .AddArgs("args", TypePattern::PACK("A"))
 	                                   .SetReturnType(LogicalType::HASH),
 	                               HashFunction);
 	hash_fun.SetNullHandling(FunctionNullHandling::SPECIAL_HANDLING);

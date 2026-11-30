@@ -159,11 +159,11 @@ ScalarFunction InvokeFun::GetFunction() {
 	                   FunctionSignature()
 	                       .AddVariable("T")
 	                       .AddParameter("lambda", LogicalType::LAMBDA)
-	                       .AddParameter("arg1", TypeName::VARIABLE("T"))
+	                       .AddParameter("arg1", TypePattern::VARIABLE("T"))
 	                       .SetReturnType(ReturnType::ANY()),
 	                   LambdaInvokeFunction);
 	fun.SetBindCallback(LambdaInvokeBind);
-	fun.GetSignature().AddPack("A").AddArgs("args", TypeName::PACK("A"));
+	fun.GetSignature().AddPack("A").AddArgs("args", TypePattern::PACK("A"));
 	fun.SetNullHandling(FunctionNullHandling::SPECIAL_HANDLING);
 	fun.SetBindLambdaCallback(LambdaInvokeBindParameters);
 	fun.SetInitStateCallback(LambdaInvokeState::Init);

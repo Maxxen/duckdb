@@ -420,7 +420,7 @@ public:
 			}
 			auto &return_type_name = return_type.GetTypeName();
 			if (return_type_name.Contains("ANY") || return_type_name.Contains("UNKNOWN") ||
-			    return_type_name.Contains("INVALID") || signature.FindVariable(return_type_name.GetName())) {
+			    return_type_name.Contains("INVALID") || return_type_name.GetKind() == TypePattern::Kind::VARIABLE) {
 				throw InvalidInputException("Return type must be a fully defined concrete type");
 			}
 		}

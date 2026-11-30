@@ -59,7 +59,7 @@ ScalarFunction OptionalFilterScalarFun::GetFunction() {
 	ScalarFunction func(NAME,
 	                    FunctionSignature()
 	                        .AddVariable("T")
-	                        .AddParameter("col", TypeName::VARIABLE("T"))
+	                        .AddParameter("col", TypePattern::VARIABLE("T"))
 	                        .SetReturnType(LogicalType::BOOLEAN),
 	                    OptionalFilterFunction, TableFilterFunctions::Bind);
 	func.SetSelectCallback(OptionalFilterSelect);

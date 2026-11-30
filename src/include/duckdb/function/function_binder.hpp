@@ -685,7 +685,7 @@ public:
 
 	//! The type a type name stands for: a type of the catalog, or LAMBDA / TABLE. Without a ClientContext only the
 	//! built-in types are found
-	DUCKDB_API static LogicalType BindTypeName(optional_ptr<ClientContext> context, const TypeName &name);
+	DUCKDB_API static LogicalType BindTypeName(optional_ptr<ClientContext> context, const TypePattern &name);
 
 	//! How a call binds to a function it is known to call - the arguments are cast explicitly. Throws if the call does
 	//! not fit the signature of the function

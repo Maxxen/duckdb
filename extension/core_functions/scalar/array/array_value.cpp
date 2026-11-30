@@ -70,7 +70,7 @@ unique_ptr<BaseStatistics> ArrayValueStats(ClientContext &context, FunctionStati
 } // namespace
 
 ScalarFunction ArrayValueFun::GetFunction() {
-	auto element_type = TypeName::VARIABLE("T");
+	auto element_type = TypePattern::VARIABLE("T");
 	ScalarFunction fun("array_value",
 	                   FunctionSignature()
 	                       .AddVariable("T")

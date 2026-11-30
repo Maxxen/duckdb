@@ -584,10 +584,10 @@ ScalarFunction ListAggregateFun::GetFunction() {
 	// the aggregate that is named determines the type
 	auto result = ScalarFunction(FunctionSignature()
 	                                 .AddVariable("T")
-	                                 .AddParameter("list", TypeName::LIST(TypeName::VARIABLE("T")))
+	                                 .AddParameter("list", TypePattern::LIST(TypePattern::VARIABLE("T")))
 	                                 .AddParameter("function_name", LogicalType::VARCHAR)
 	                                 .AddPack("A")
-	                                 .AddArgs("args", TypeName::PACK("A"))
+	                                 .AddArgs("args", TypePattern::PACK("A"))
 	                                 .SetReturnType(ReturnType::ANY(ListAggregateReturnType)),
 	                             ListAggregateFunction, ListAggregateBind, nullptr, ListAggregatesInitLocalState);
 	result.SetFallible();
@@ -598,7 +598,7 @@ ScalarFunction ListAggregateFun::GetFunction() {
 }
 
 ScalarFunction ListDistinctFun::GetFunction() {
-	auto list_type = TypeName::LIST(TypeName::VARIABLE("T"));
+	auto list_type = TypePattern::LIST(TypePattern::VARIABLE("T"));
 	ScalarFunction fun(FunctionSignature().AddVariable("T").AddParameter("list", list_type).SetReturnType(list_type),
 	                   ListDistinctFunction, ListAggregatesBind<false>, nullptr, ListAggregatesInitLocalState);
 	return fun;
@@ -607,7 +607,7 @@ ScalarFunction ListDistinctFun::GetFunction() {
 ScalarFunction ListUniqueFun::GetFunction() {
 	ScalarFunction fun(FunctionSignature()
 	                       .AddVariable("T")
-	                       .AddParameter("list", TypeName::LIST(TypeName::VARIABLE("T")))
+	                       .AddParameter("list", TypePattern::LIST(TypePattern::VARIABLE("T")))
 	                       .SetReturnType(LogicalType::UBIGINT),
 	                   ListUniqueFunction, ListAggregatesBind<false>, nullptr, ListAggregatesInitLocalState);
 	return fun;

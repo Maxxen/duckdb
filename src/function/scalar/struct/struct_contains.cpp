@@ -282,8 +282,8 @@ ScalarFunction StructContainsFun::GetFunction() {
 	                   FunctionSignature()
 	                       .AddPack("T")
 	                       .AddVariable("U")
-	                       .AddParameter("struct", TypeName::TUPLE({TypeName::PACK("T")}))
-	                       .AddParameter("entry", TypeName::VARIABLE("U"))
+	                       .AddParameter("struct", TypePattern::TUPLE({TypePattern::PACK("T")}))
+	                       .AddParameter("entry", TypePattern::VARIABLE("U"))
 	                       .SetReturnType(LogicalType::BOOLEAN),
 	                   StructSearchFunction<bool>);
 	fun.SetBindCallback(StructContainsBind);
@@ -295,8 +295,8 @@ ScalarFunction StructPositionFun::GetFunction() {
 	                   FunctionSignature()
 	                       .AddPack("T")
 	                       .AddVariable("U")
-	                       .AddParameter("struct", TypeName::TUPLE({TypeName::PACK("T")}))
-	                       .AddParameter("entry", TypeName::VARIABLE("U"))
+	                       .AddParameter("struct", TypePattern::TUPLE({TypePattern::PACK("T")}))
+	                       .AddParameter("entry", TypePattern::VARIABLE("U"))
 	                       .SetReturnType(LogicalType::INTEGER),
 	                   StructSearchFunction<int32_t, true>);
 	fun.SetBindCallback(StructContainsBind);

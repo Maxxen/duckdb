@@ -470,7 +470,7 @@ void DestroyExternalResourceFun::RegisterFunction(BuiltinFunctions &set) {
 	                          FunctionSignature()
 	                              .AddVariable("T")
 	                              .AddPositionalOnly("deleter_function", LogicalType::VARCHAR)
-	                              .AddPositionalOnly("payload", TypeName::VARIABLE("T"))
+	                              .AddPositionalOnly("payload", TypePattern::VARIABLE("T"))
 	                              .SetReturnType(ReturnType::TABLE()),
 	                          DestroyExternalResourceFunction, DestroyExternalResourceBind,
 	                          DestroyExternalResourceInit);

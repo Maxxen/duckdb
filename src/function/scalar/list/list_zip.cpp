@@ -203,12 +203,12 @@ ScalarFunctionSet ListZipFun::GetFunctions() {
 	ScalarFunctionSet set("list_zip");
 	// the lists, each of its own type, are zipped to a list of tuples - truncated to the shortest one if the flag is
 	// set
-	const auto tuple_type = TypeName::TUPLE({TypeName::PACK("T")});
+	const auto tuple_type = TypePattern::TUPLE({TypePattern::PACK("T")});
 	ScalarFunction fun(FunctionSignature()
 	                       .AddPack("T")
-	                       .AddArgs("lists", TypeName::EXPAND(TypeName::LIST(TypeName::VARIABLE("T"))))
+	                       .AddArgs("lists", TypePattern::EXPAND(TypePattern::LIST(TypePattern::VARIABLE("T"))))
 	                       .AddKeywordOnly("truncate", LogicalType::BOOLEAN, Value::BOOLEAN(false))
-	                       .SetReturnType(TypeName::LIST(tuple_type)),
+	                       .SetReturnType(TypePattern::LIST(tuple_type)),
 	                   ListZipFunction, ListZipBind);
 	fun.SetNullHandling(FunctionNullHandling::SPECIAL_HANDLING);
 	set.AddFunction(fun);
@@ -217,8 +217,8 @@ ScalarFunctionSet ListZipFun::GetFunctions() {
 	ScalarFunction positional_flag_fun(FunctionSignature()
 	                                       .AddVariable("A")
 	                                       .AddPack("T")
-	                                       .AddPositionalOnly("arg", TypeName::VARIABLE("A"))
-	                                       .AddArgs("args", TypeName::PACK("T"))
+	                                       .AddPositionalOnly("arg", TypePattern::VARIABLE("A"))
+	                                       .AddArgs("args", TypePattern::PACK("T"))
 	                                       .SetReturnType(ReturnType::ANY(ListZipPositionalFlagReturnType)),
 	                                   ListZipFunction, ListZipPositionalFlagBind);
 	positional_flag_fun.SetNullHandling(FunctionNullHandling::SPECIAL_HANDLING);

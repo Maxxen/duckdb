@@ -21,7 +21,7 @@ ScalarFunction HasErrorFun::GetFunction() {
 	ScalarFunction fun(Name,
 	                   FunctionSignature()
 	                       .AddVariable("T")
-	                       .AddParameter("expr", TypeName::VARIABLE("T"))
+	                       .AddParameter("expr", TypePattern::VARIABLE("T"))
 	                       .SetReturnType(LogicalType::BOOLEAN),
 	                   HasErrorFunction);
 	fun.SetBindCallback(HasErrorBind);

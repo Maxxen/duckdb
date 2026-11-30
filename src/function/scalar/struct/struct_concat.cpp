@@ -94,7 +94,7 @@ ScalarFunction StructConcatFun::GetFunction() {
 	ScalarFunction fun("struct_concat",
 	                   FunctionSignature()
 	                       .AddPack("T")
-	                       .AddArgs("args", TypeName::PACK("T"))
+	                       .AddArgs("args", TypePattern::PACK("T"))
 	                       .SetReturnType(ReturnType::ANY(StructConcatReturnType)),
 	                   StructConcatFunction, nullptr, StructConcatStats);
 	fun.SetNullHandling(FunctionNullHandling::SPECIAL_HANDLING);

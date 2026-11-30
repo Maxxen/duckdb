@@ -110,8 +110,8 @@ ScalarFunctionSet ListResizeFun::GetFunctions() {
 	ScalarFunction simple_fun(FunctionSignature()
 	                              .AddVariable("T")
 	                              .AddVariable("SIZE")
-	                              .AddParameter("list", TypeName::LIST(TypeName::VARIABLE("T")))
-	                              .AddParameter("size", TypeName::VARIABLE("SIZE"))
+	                              .AddParameter("list", TypePattern::LIST(TypePattern::VARIABLE("T")))
+	                              .AddParameter("size", TypePattern::VARIABLE("SIZE"))
 	                              .SetReturnType(ReturnType::ANY(ListResizeReturnType)),
 	                          ListResizeFunction, ListResizeBind);
 	simple_fun.SetNullHandling(FunctionNullHandling::SPECIAL_HANDLING);
@@ -120,9 +120,9 @@ ScalarFunctionSet ListResizeFun::GetFunctions() {
 	                                     .AddVariable("T")
 	                                     .AddVariable("SIZE")
 	                                     .AddVariable("VALUE")
-	                                     .AddParameter("list", TypeName::LIST(TypeName::VARIABLE("T")))
-	                                     .AddParameter("size", TypeName::VARIABLE("SIZE"))
-	                                     .AddParameter("value", TypeName::VARIABLE("VALUE"))
+	                                     .AddParameter("list", TypePattern::LIST(TypePattern::VARIABLE("T")))
+	                                     .AddParameter("size", TypePattern::VARIABLE("SIZE"))
+	                                     .AddParameter("value", TypePattern::VARIABLE("VALUE"))
 	                                     .SetReturnType(ReturnType::ANY(ListResizeReturnType)),
 	                                 ListResizeFunction, ListResizeBind);
 	default_value_fun.SetNullHandling(FunctionNullHandling::SPECIAL_HANDLING);

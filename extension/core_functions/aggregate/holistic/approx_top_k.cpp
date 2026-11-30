@@ -632,13 +632,13 @@ unique_ptr<FunctionData> ApproxTopKBind(BindAggregateFunctionInput &input) {
 AggregateFunction ApproxTopKFun::GetFunction() {
 	using STATE = ApproxTopKState;
 	using OP = ApproxTopKOperation;
-	auto type = TypeName::VARIABLE("T");
+	auto type = TypePattern::VARIABLE("T");
 	auto fun = AggregateFunction("approx_top_k",
 	                             FunctionSignature()
 	                                 .AddVariable("T")
 	                                 .AddParameter("val", type)
 	                                 .AddParameter("k", LogicalType::BIGINT)
-	                                 .SetReturnType(TypeName::LIST(type)),
+	                                 .SetReturnType(TypePattern::LIST(type)),
 	                             AggregateFunction::StateSize<STATE>, AggregateFunction::StateInitialize<STATE, OP>,
 	                             ApproxTopKUpdate, AggregateFunction::StateCombine<STATE, OP>, ApproxTopKFinalize,
 	                             nullptr, ApproxTopKBind, nullptr);

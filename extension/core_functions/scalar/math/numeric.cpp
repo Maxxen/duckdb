@@ -51,7 +51,7 @@ static FunctionSignature XSignature(const LogicalType &type, ReturnType return_t
 	if (type.id() == LogicalTypeId::DECIMAL) {
 		signature.AddVariable("W", TypeVariable::Kind::INTEGER)
 		    .AddVariable("S", TypeVariable::Kind::INTEGER)
-		    .AddParameter("x", TypeName::DECIMAL(TypeName::VARIABLE("W"), TypeName::VARIABLE("S")));
+		    .AddParameter("x", TypePattern::DECIMAL(TypePattern::VARIABLE("W"), TypePattern::VARIABLE("S")));
 	} else {
 		signature.AddParameter("x", type);
 	}
@@ -284,9 +284,9 @@ ScalarFunctionSet AbsOperatorFun::GetFunctions() {
 		switch (type.id()) {
 		case LogicalTypeId::DECIMAL: {
 			// a decimal is returned as the decimal it is passed as
-			abs.AddFunction(
-			    ScalarFunction(XSignature(type, TypeName::DECIMAL(TypeName::VARIABLE("W"), TypeName::VARIABLE("S"))),
-			                   nullptr, DecimalUnaryOpBind<AbsOperator>));
+			abs.AddFunction(ScalarFunction(
+			    XSignature(type, TypePattern::DECIMAL(TypePattern::VARIABLE("W"), TypePattern::VARIABLE("S"))), nullptr,
+			    DecimalUnaryOpBind<AbsOperator>));
 			break;
 		}
 		case LogicalTypeId::TINYINT:
@@ -575,7 +575,7 @@ static void RoundDecimalVector(Vector &source, Vector &result, idx_t count, idx_
 //! Rounding a decimal to an integer removes its scale
 //! A decimal that is rounded to a whole number keeps its width
 static ReturnType DecimalRoundReturnType() {
-	return TypeName::DECIMAL(TypeName::VARIABLE("W"), Literal::Integer(0));
+	return TypePattern::DECIMAL(TypePattern::VARIABLE("W"), Literal::Integer(0));
 }
 
 template <class OP>

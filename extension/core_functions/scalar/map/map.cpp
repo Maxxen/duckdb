@@ -162,14 +162,14 @@ ScalarFunctionSet MapFun::GetFunctions() {
 	ScalarFunction empty_func({}, LogicalType::MAP(LogicalType::SQLNULL, LogicalType::SQLNULL), MapFunction);
 	empty_func.SetFallible();
 
-	auto key_type = TypeName::VARIABLE("K");
-	auto val_type = TypeName::VARIABLE("V");
-	ScalarFunction value_func({}, TypeName::MAP(key_type, val_type), MapFunction);
+	auto key_type = TypePattern::VARIABLE("K");
+	auto val_type = TypePattern::VARIABLE("V");
+	ScalarFunction value_func({}, TypePattern::MAP(key_type, val_type), MapFunction);
 	value_func.GetSignature()
 	    .AddVariable("K")
 	    .AddVariable("V")
-	    .AddParameter("keys", TypeName::LIST(key_type))
-	    .AddParameter("values", TypeName::LIST(val_type));
+	    .AddParameter("keys", TypePattern::LIST(key_type))
+	    .AddParameter("values", TypePattern::LIST(val_type));
 	value_func.SetFallible();
 	value_func.SetNullHandling(FunctionNullHandling::SPECIAL_HANDLING);
 

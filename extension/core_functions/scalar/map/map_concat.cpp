@@ -119,7 +119,7 @@ void MapConcatFunction(DataChunk &args, ExpressionState &state, Vector &result) 
 
 ScalarFunction MapConcatFun::GetFunction() {
 	// two or more maps of one type are concatenated to a map of that type
-	auto map_type = TypeName::MAP(TypeName::VARIABLE("K"), TypeName::VARIABLE("V"));
+	auto map_type = TypePattern::MAP(TypePattern::VARIABLE("K"), TypePattern::VARIABLE("V"));
 	ScalarFunction fun("map_concat",
 	                   FunctionSignature()
 	                       .AddVariable("K")

@@ -143,7 +143,7 @@ public:
 	duckdb_v2_scalar_function_stats_callback_fn stats_cb = nullptr;
 	shared_ptr<CV2UserData> user_data = nullptr;
 	//! The return type the signature declares - what the resolve types callback returns unless it sets another one
-	optional<TypeName> declared_return_type;
+	optional<TypePattern> declared_return_type;
 };
 
 static auto CV2ScalarResolveTypes(const ResolveReturnTypeInput &input) -> LogicalType {
@@ -325,7 +325,7 @@ public:
 			}
 			auto &return_type_name = return_type.GetTypeName();
 			if (return_type_name.Contains("ANY") || return_type_name.Contains("UNKNOWN") ||
-			    return_type_name.Contains("INVALID") || signature.FindVariable(return_type_name.GetName())) {
+			    return_type_name.Contains("INVALID") || return_type_name.GetKind() == TypePattern::Kind::VARIABLE) {
 				throw InvalidInputException("Return type must be a fully defined concrete type");
 			}
 		}

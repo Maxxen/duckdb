@@ -556,8 +556,7 @@ public:
 		// A return type that is declared in terms of the arguments is taken from the plan, unless the deserialize
 		// callback set it: no bind derived it from these arguments, whose recorded types can differ from the call's
 		const bool follows_from_arguments =
-		    !function->GetSignature().HasCompleteReturnType() &&
-		    bound_function.GetReturnType() == declared_return_type;
+		    !function->GetSignature().HasCompleteReturnType() && bound_function.GetReturnType() == declared_return_type;
 		if (follows_from_arguments || TypeRequiresAssignment(bound_function.GetReturnType())) {
 			bound_function.SetReturnType(std::move(return_type));
 		}

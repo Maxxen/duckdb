@@ -68,7 +68,7 @@ void RepeatTableFunction::RegisterFunction(BuiltinFunctions &set) {
 	TableFunction repeat("repeat",
 	                     FunctionSignature()
 	                         .AddVariable("T")
-	                         .AddPositionalOnly("value", TypeName::VARIABLE("T"))
+	                         .AddPositionalOnly("value", TypePattern::VARIABLE("T"))
 	                         .AddPositionalOnly("count", LogicalType::BIGINT)
 	                         .SetReturnType(ReturnType::TABLE()),
 	                     RepeatFunction, RepeatBind, RepeatInit);

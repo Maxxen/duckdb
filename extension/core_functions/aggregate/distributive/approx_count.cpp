@@ -148,7 +148,7 @@ AggregateFunction GetApproxCountDistinctFunction() {
 	auto fun = AggregateFunction(
 	    FunctionSignature()
 	        .AddVariable("T")
-	        .AddParameter("any", TypeName::VARIABLE("T"))
+	        .AddParameter("any", TypePattern::VARIABLE("T"))
 	        .SetReturnType(LogicalTypeId::BIGINT),
 	    AggregateFunction::StateSize<ApproxDistinctCountState>,
 	    AggregateFunction::StateInitialize<ApproxDistinctCountState, ApproxCountDistinctFunction>,

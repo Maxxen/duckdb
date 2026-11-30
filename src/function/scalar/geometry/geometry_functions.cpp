@@ -293,7 +293,7 @@ ScalarFunctionSet StCrsFun::GetFunctions() {
 		// a geometry of a coordinate reference system is taken as it is: the system is part of its type
 		ScalarFunction crs_func(FunctionSignature()
 		                            .AddVariable("C", TypeVariable::Kind::STRING)
-		                            .AddParameter("geom", TypeName(type_name, {TypeName::VARIABLE("C")}))
+		                            .AddParameter("geom", TypePattern(type_name, {TypePattern::VARIABLE("C")}))
 		                            .SetReturnType(LogicalType::VARCHAR),
 		                        CRSFunction);
 		// a geometry without one has none to return

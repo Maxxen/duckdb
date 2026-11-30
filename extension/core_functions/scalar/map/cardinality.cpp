@@ -26,17 +26,18 @@ static void CardinalityFunction(DataChunk &args, ExpressionState &state, Vector 
 ScalarFunctionSet CardinalityFun::GetFunctions() {
 	ScalarFunctionSet set("cardinality");
 	// the entries of a map
-	ScalarFunction map_fun(FunctionSignature()
-	                           .AddVariable("K")
-	                           .AddVariable("V")
-	                           .AddParameter("map", TypeName::MAP(TypeName::VARIABLE("K"), TypeName::VARIABLE("V")))
-	                           .SetReturnType(LogicalType::UBIGINT),
-	                       CardinalityFunction);
+	ScalarFunction map_fun(
+	    FunctionSignature()
+	        .AddVariable("K")
+	        .AddVariable("V")
+	        .AddParameter("map", TypePattern::MAP(TypePattern::VARIABLE("K"), TypePattern::VARIABLE("V")))
+	        .SetReturnType(LogicalType::UBIGINT),
+	    CardinalityFunction);
 	set.AddFunction(map_fun);
 	// the elements of a list - a fixed-size array is cast to a list
 	ScalarFunction list_fun(FunctionSignature()
 	                            .AddVariable("T")
-	                            .AddParameter("list", TypeName::LIST(TypeName::VARIABLE("T")))
+	                            .AddParameter("list", TypePattern::LIST(TypePattern::VARIABLE("T")))
 	                            .SetReturnType(LogicalType::UBIGINT),
 	                        CardinalityFunction);
 	set.AddFunction(list_fun);

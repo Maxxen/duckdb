@@ -1158,9 +1158,9 @@ WindowFunction MatchRecognizeFun::GetFunction() {
 	WindowFunction fun(Name,
 	                   FunctionSignature()
 	                       .AddVariable("T")
-	                       .AddParameter("columns", TypeName::VARIABLE("T"), Value())
+	                       .AddParameter("columns", TypePattern::VARIABLE("T"), Value())
 	                       .AddPack("A")
-	                       .AddArgs("args", TypeName::PACK("A"))
+	                       .AddArgs("args", TypePattern::PACK("A"))
 	                       .SetReturnType(WindowMatchRecognizeExecutor::ResultType()),
 	                   ExpressionType::WINDOW_FUNCTION, WindowMatchRecognizeExecutor::Bind,
 	                   WindowMatchRecognizeExecutor::GetBounds, WindowMatchRecognizeExecutor::GetSharing,

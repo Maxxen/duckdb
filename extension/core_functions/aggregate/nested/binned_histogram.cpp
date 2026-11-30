@@ -421,8 +421,8 @@ AggregateFunction HistogramFun::BinnedHistogramFunction() {
 	AggregateFunction function("histogram",
 	                           FunctionSignature()
 	                               .AddVariable("T")
-	                               .AddParameter("arg", TypeName::VARIABLE("T"))
-	                               .AddParameter("bins", TypeName::LIST(TypeName::VARIABLE("T")))
+	                               .AddParameter("arg", TypePattern::VARIABLE("T"))
+	                               .AddParameter("bins", TypePattern::LIST(TypePattern::VARIABLE("T")))
 	                               .SetReturnType(ReturnType::ANY(HistogramBinReturnType)),
 	                           nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
 	                           HistogramBinBindFunction<HistogramRange>, nullptr);
@@ -433,8 +433,8 @@ AggregateFunction HistogramExactFun::GetFunction() {
 	AggregateFunction function("histogram_exact",
 	                           FunctionSignature()
 	                               .AddVariable("T")
-	                               .AddParameter("arg", TypeName::VARIABLE("T"))
-	                               .AddParameter("bins", TypeName::LIST(TypeName::VARIABLE("T")))
+	                               .AddParameter("arg", TypePattern::VARIABLE("T"))
+	                               .AddParameter("bins", TypePattern::LIST(TypePattern::VARIABLE("T")))
 	                               .SetReturnType(ReturnType::ANY(HistogramBinReturnType)),
 	                           nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
 	                           HistogramBinBindFunction<HistogramExact>, nullptr);
@@ -445,7 +445,7 @@ ScalarFunction IsHistogramOtherBinFun::GetFunction() {
 	ScalarFunction fun("is_histogram_other_bin",
 	                   FunctionSignature()
 	                       .AddVariable("T")
-	                       .AddParameter("val", TypeName::VARIABLE("T"))
+	                       .AddParameter("val", TypePattern::VARIABLE("T"))
 	                       .SetReturnType(LogicalType::BOOLEAN),
 	                   IsHistogramOtherBinFunction);
 	return fun;

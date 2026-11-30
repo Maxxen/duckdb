@@ -457,9 +457,9 @@ ScalarFunctionSet ListSliceFun::GetFunctions() {
 	                       .AddVariable("T")
 	                       .AddVariable("U")
 	                       .AddVariable("V")
-	                       .AddParameter("list", TypeName::VARIABLE("T"))
-	                       .AddParameter("begin", TypeName::VARIABLE("U"))
-	                       .AddParameter("end", TypeName::VARIABLE("V"))
+	                       .AddParameter("list", TypePattern::VARIABLE("T"))
+	                       .AddParameter("begin", TypePattern::VARIABLE("U"))
+	                       .AddParameter("end", TypePattern::VARIABLE("V"))
 	                       .SetReturnType(ReturnType::ANY(ArraySliceReturnType)),
 	                   ArraySliceFunction, ArraySliceBind);
 	fun.SetStatisticsCallback(ArraySlicePropagateStats);

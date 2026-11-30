@@ -637,7 +637,7 @@ unique_ptr<FunctionData> BindModeAggregate(BindAggregateFunctionInput &input) {
 
 AggregateFunctionSet ModeFun::GetFunctions() {
 	AggregateFunctionSet mode("mode");
-	auto type = TypeName::VARIABLE("T");
+	auto type = TypePattern::VARIABLE("T");
 	AggregateFunction fun(FunctionSignature().AddVariable("T").AddParameter("x", type).SetReturnType(type), nullptr,
 	                      nullptr, nullptr, nullptr, nullptr, FunctionNullHandling::DEFAULT_NULL_HANDLING,
 	                      AggregateFunction::NoClusterUpdate(), BindModeAggregate);
@@ -784,7 +784,7 @@ AggregateFunctionSet EntropyFun::GetFunctions() {
 	AggregateFunctionSet entropy("entropy");
 	AggregateFunction fun(FunctionSignature()
 	                          .AddVariable("T")
-	                          .AddParameter("x", TypeName::VARIABLE("T"))
+	                          .AddParameter("x", TypePattern::VARIABLE("T"))
 	                          .SetReturnType(LogicalType::DOUBLE),
 	                      nullptr, nullptr, nullptr, nullptr, nullptr, FunctionNullHandling::DEFAULT_NULL_HANDLING,
 	                      AggregateFunction::NoClusterUpdate(), BindEntropyAggregate);

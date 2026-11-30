@@ -143,16 +143,20 @@ static unique_ptr<FunctionData> BindDecimalAverage(BindAggregateFunctionInput &i
 	auto name = function.GetName();
 	switch (input_type.InternalType()) {
 	case PhysicalType::INT16:
-		function.ReplaceKernel(MakeDecimalAvgFunction<int16_t>(LogicalType::DECIMAL(Decimal::MAX_WIDTH_INT16, scale), return_type));
+		function.ReplaceKernel(
+		    MakeDecimalAvgFunction<int16_t>(LogicalType::DECIMAL(Decimal::MAX_WIDTH_INT16, scale), return_type));
 		break;
 	case PhysicalType::INT32:
-		function.ReplaceKernel(MakeDecimalAvgFunction<int32_t>(LogicalType::DECIMAL(Decimal::MAX_WIDTH_INT32, scale), return_type));
+		function.ReplaceKernel(
+		    MakeDecimalAvgFunction<int32_t>(LogicalType::DECIMAL(Decimal::MAX_WIDTH_INT32, scale), return_type));
 		break;
 	case PhysicalType::INT64:
-		function.ReplaceKernel(MakeDecimalAvgFunction<int64_t>(LogicalType::DECIMAL(Decimal::MAX_WIDTH_INT64, scale), return_type));
+		function.ReplaceKernel(
+		    MakeDecimalAvgFunction<int64_t>(LogicalType::DECIMAL(Decimal::MAX_WIDTH_INT64, scale), return_type));
 		break;
 	case PhysicalType::INT128:
-		function.ReplaceKernel(MakeDecimalAvgFunction<hugeint_t>(LogicalType::DECIMAL(Decimal::MAX_WIDTH_INT128, scale), return_type));
+		function.ReplaceKernel(
+		    MakeDecimalAvgFunction<hugeint_t>(LogicalType::DECIMAL(Decimal::MAX_WIDTH_INT128, scale), return_type));
 		break;
 	case PhysicalType::VARCHAR:
 		throw NotImplementedException("decimal_average over DECIMAL types wider than %d digits is not supported yet",
@@ -167,7 +171,7 @@ static unique_ptr<FunctionData> BindDecimalAverage(BindAggregateFunctionInput &i
 AggregateFunctionSet DecimalAverageFun::GetFunctions() {
 	AggregateFunctionSet set("decimal_average");
 	// the average of decimals is a decimal of their width and scale
-	auto decimal_type = TypeName::DECIMAL(TypeName::VARIABLE("W"), TypeName::VARIABLE("S"));
+	auto decimal_type = TypePattern::DECIMAL(TypePattern::VARIABLE("W"), TypePattern::VARIABLE("S"));
 	AggregateFunction fun(FunctionSignature()
 	                          .AddVariable("W", TypeVariable::Kind::INTEGER)
 	                          .AddVariable("S", TypeVariable::Kind::INTEGER)

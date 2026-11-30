@@ -121,13 +121,13 @@ unique_ptr<FunctionData> StructExtractAtFun::GetBindData(idx_t index) {
 }
 
 //! A struct with names: its fields are the pack KV
-static TypeName NamedStructPattern() {
-	return TypeName(Identifier("STRUCT"), {TypeName::NAMED_PACK("KV")});
+static TypePattern NamedStructPattern() {
+	return TypePattern(Identifier("STRUCT"), {TypePattern::NAMED_PACK("KV")});
 }
 
 //! A tuple: its types are the pack T
-static TypeName TuplePattern() {
-	return TypeName::TUPLE({TypeName::PACK("T")});
+static TypePattern TuplePattern() {
+	return TypePattern::TUPLE({TypePattern::PACK("T")});
 }
 
 ScalarFunction GetKeyExtractFunction() {

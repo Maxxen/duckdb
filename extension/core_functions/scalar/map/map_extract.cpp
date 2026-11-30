@@ -109,14 +109,14 @@ static unique_ptr<BaseStatistics> MapExtractValueStats(ClientContext &, Function
 }
 
 ScalarFunction MapExtractValueFun::GetFunction() {
-	auto key_type = TypeName::VARIABLE("K");
-	auto val_type = TypeName::VARIABLE("V");
+	auto key_type = TypePattern::VARIABLE("K");
+	auto val_type = TypePattern::VARIABLE("V");
 
 	ScalarFunction fun({}, val_type, MapExtractValueFunc);
 	fun.GetSignature()
 	    .AddVariable("K")
 	    .AddVariable("V")
-	    .AddParameter("map", TypeName::MAP(key_type, val_type))
+	    .AddParameter("map", TypePattern::MAP(key_type, val_type))
 	    .AddParameter("key", key_type);
 	fun.SetStatisticsCallback(MapExtractValueStats);
 	fun.SetNullHandling(FunctionNullHandling::SPECIAL_HANDLING);
@@ -124,14 +124,14 @@ ScalarFunction MapExtractValueFun::GetFunction() {
 }
 
 ScalarFunction MapExtractFun::GetFunction() {
-	auto key_type = TypeName::VARIABLE("K");
-	auto val_type = TypeName::VARIABLE("V");
+	auto key_type = TypePattern::VARIABLE("K");
+	auto val_type = TypePattern::VARIABLE("V");
 
-	ScalarFunction fun({}, TypeName::LIST(val_type), MapExtractListFunc);
+	ScalarFunction fun({}, TypePattern::LIST(val_type), MapExtractListFunc);
 	fun.GetSignature()
 	    .AddVariable("K")
 	    .AddVariable("V")
-	    .AddParameter("map", TypeName::MAP(key_type, val_type))
+	    .AddParameter("map", TypePattern::MAP(key_type, val_type))
 	    .AddParameter("key", key_type);
 	fun.SetNullHandling(FunctionNullHandling::SPECIAL_HANDLING);
 	return fun;

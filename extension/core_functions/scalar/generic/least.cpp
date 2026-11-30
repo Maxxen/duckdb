@@ -281,7 +281,7 @@ unique_ptr<FunctionData> LeastGreatestBind(BindScalarFunctionInput &input) {
 template <class OP>
 ScalarFunction GetLeastGreatestFunction() {
 	// the arguments are cast to the type they have in common, which is the type that is returned
-	auto type = TypeName::VARIABLE("T");
+	auto type = TypePattern::VARIABLE("T");
 	ScalarFunction fun(FunctionSignature()
 	                       .AddVariable("T")
 	                       .AddParameter("arg1", type)

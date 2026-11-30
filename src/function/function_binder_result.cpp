@@ -52,10 +52,12 @@ string FunctionMismatch::IncompatibleArgument::ToString(const SimpleFunction &fu
 		auto &signature = function.GetSignature();
 		// an argument of a variadic parameter that is an expansion is passed as the pattern
 		auto &declared_name = signature.GetParameter(parameter).GetTypeName();
-		auto &type_name = declared_name.IsExpansion() ? declared_name.GetPattern() : declared_name;
+		const bool is_expansion = declared_name.GetKind() == TypePattern::Kind::EXPANSION;
+		auto &type_name = is_expansion ? declared_name.Cast<TypePatternExpansion>().pattern : declared_name;
 		// only a variable by itself can be constrained
-		const bool is_name = !type_name.HasArguments();
-		auto constraint = is_name ? signature.GetConstraint(type_name.GetName()) : LogicalTypeId::INVALID;
+		const bool is_variable = type_name.GetKind() == TypePattern::Kind::VARIABLE;
+		auto constraint =
+		    is_variable ? signature.GetConstraint(type_name.Cast<TypePatternVariable>().name) : LogicalTypeId::INVALID;
 		// a constrained type variable reads as the kind of type it stands for
 		parameter_name = constraint == LogicalTypeId::INVALID ? type_name.ToString() : EnumUtil::ToString(constraint);
 	} else {

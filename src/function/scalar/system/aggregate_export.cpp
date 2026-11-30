@@ -1027,7 +1027,7 @@ ScalarFunction FinalizeFun::GetFunction() {
 	auto function = ScalarFunction("finalize",
 	                               FunctionSignature()
 	                                   .AddVariable("T")
-	                                   .AddParameter("state", TypeName::VARIABLE("T"))
+	                                   .AddParameter("state", TypePattern::VARIABLE("T"))
 	                                   .SetReturnType(ReturnType::ANY(FinalizeReturnType)),
 	                               AggregateStateFinalize, BindAggregateState, nullptr, InitFinalizeState);
 	function.SetNullHandling(FunctionNullHandling::SPECIAL_HANDLING);
@@ -1041,9 +1041,9 @@ ScalarFunction CombineFun::GetFunction() {
 	                               FunctionSignature()
 	                                   .AddVariable("T")
 	                                   .AddVariable("U")
-	                                   .AddParameter("state1", TypeName::VARIABLE("T"))
-	                                   .AddParameter("state2", TypeName::VARIABLE("U"))
-	                                   .SetReturnType(TypeName::VARIABLE("T")),
+	                                   .AddParameter("state1", TypePattern::VARIABLE("T"))
+	                                   .AddParameter("state2", TypePattern::VARIABLE("U"))
+	                                   .SetReturnType(TypePattern::VARIABLE("T")),
 	                               AggregateStateCombine, BindAggregateState, nullptr, InitCombineState);
 	function.SetNullHandling(FunctionNullHandling::SPECIAL_HANDLING);
 	return function;
@@ -1055,20 +1055,20 @@ ScalarFunctionSet ToAggregateStateFun::GetFunctions() {
 	auto signature = FunctionSignature()
 	                     .AddVariable("T")
 	                     .AddVariable("SIGNATURE")
-	                     .AddPositionalOnly("data", TypeName::VARIABLE("T"))
+	                     .AddPositionalOnly("data", TypePattern::VARIABLE("T"))
 	                     .AddPositionalOnly("name", LogicalType::VARCHAR)
-	                     .AddPositionalOnly("signature", TypeName::VARIABLE("SIGNATURE"))
+	                     .AddPositionalOnly("signature", TypePattern::VARIABLE("SIGNATURE"))
 	                     .SetReturnType(ReturnType::ANY(ToAggregateStateReturnType));
 	for (idx_t optional_args = 0; optional_args < 3; optional_args++) {
 		if (optional_args == 1) {
 			// optional fourth argument: constant parameter values as a list with one entry per argument (e.g.
 			// [NULL, ','])
 			signature.AddVariable("CONSTANTS")
-			    .AddPositionalOnly("constant_parameters", TypeName::VARIABLE("CONSTANTS"));
+			    .AddPositionalOnly("constant_parameters", TypePattern::VARIABLE("CONSTANTS"));
 		} else if (optional_args == 2) {
 			// optional fifth argument: the ORDER BY of an ordered aggregate, as a list of {column, order} structs
 			// (e.g. [{'column': 1, 'order': 'DESC NULLS LAST'}])
-			signature.AddVariable("ORDER_BY").AddPositionalOnly("order_by", TypeName::VARIABLE("ORDER_BY"));
+			signature.AddVariable("ORDER_BY").AddPositionalOnly("order_by", TypePattern::VARIABLE("ORDER_BY"));
 		}
 		ScalarFunction function("to_aggregate_state", signature, ToAggregateStateFunction, ToAggregateStateBind);
 		function.SetNullHandling(FunctionNullHandling::SPECIAL_HANDLING);
@@ -1083,8 +1083,8 @@ AggregateFunction CombineAggrFun::GetFunction() {
 	    AggregateFunction("combine_aggr",
 	                      FunctionSignature()
 	                          .AddVariable("T")
-	                          .AddParameter("arg", TypeName::VARIABLE("T"))
-	                          .SetReturnType(TypeName::VARIABLE("T")),
+	                          .AddParameter("arg", TypePattern::VARIABLE("T"))
+	                          .SetReturnType(TypePattern::VARIABLE("T")),
 	                      nullptr, nullptr, CombineAggrUpdate, nullptr, CombineAggrFinalize,
 	                      FunctionNullHandling::SPECIAL_HANDLING, nullptr, CombineAggrBind, nullptr, nullptr, nullptr);
 	function.SetNullHandling(FunctionNullHandling::SPECIAL_HANDLING);
@@ -1100,9 +1100,9 @@ AggregateFunctionSet CombineAggrFun::GetFunctions() {
 	    AggregateFunction("combine_aggr",
 	                      FunctionSignature()
 	                          .AddVariable("T")
-	                          .AddParameter("arg", TypeName::VARIABLE("T"))
+	                          .AddParameter("arg", TypePattern::VARIABLE("T"))
 	                          .AddParameter("multiplicities", LogicalType::BIGINT)
-	                          .SetReturnType(TypeName::VARIABLE("T")),
+	                          .SetReturnType(TypePattern::VARIABLE("T")),
 	                      nullptr, nullptr, CombineAggrUpdate, nullptr, CombineAggrFinalize,
 	                      FunctionNullHandling::SPECIAL_HANDLING, nullptr, CombineAggrBind, nullptr, nullptr, nullptr);
 	repeated.SetNullHandling(FunctionNullHandling::SPECIAL_HANDLING);

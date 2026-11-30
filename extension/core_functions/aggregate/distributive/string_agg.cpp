@@ -176,7 +176,7 @@ AggregateFunctionSet StringAggFun::GetFunctions() {
 	AggregateFunction string_agg_param(
 	    FunctionSignature()
 	        .AddVariable("T")
-	        .AddParameter("str", TypeName::VARIABLE("T"))
+	        .AddParameter("str", TypePattern::VARIABLE("T"))
 	        .SetReturnType(LogicalType::VARCHAR),
 	    AggregateFunction::StateSize<StringAggState>,
 	    AggregateFunction::StateInitialize<StringAggState, StringAggFunction>,

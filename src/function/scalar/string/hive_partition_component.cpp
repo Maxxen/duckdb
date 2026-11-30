@@ -27,7 +27,7 @@ ScalarFunction HivePartitionComponentFun::GetFunction() {
 	                         FunctionSignature()
 	                             .AddVariable("T")
 	                             .AddParameter("name", LogicalType::VARCHAR)
-	                             .AddParameter("value", TypeName::VARIABLE("T"))
+	                             .AddParameter("value", TypePattern::VARIABLE("T"))
 	                             .SetReturnType(LogicalType::VARCHAR),
 	                         HivePartitionComponentFunction);
 	// a NULL partition value has a directory of its own

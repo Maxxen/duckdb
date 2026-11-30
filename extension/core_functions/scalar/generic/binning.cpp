@@ -468,7 +468,7 @@ ScalarFunctionSet GetBinTypeOverloads() {
 	for (auto &bin_type : {LogicalType::BIGINT, LogicalType::DOUBLE, LogicalType::TIMESTAMP}) {
 		overloads.AddFunction(ScalarFunction({bin_type, bin_type}, LogicalType::SQLNULL, UnsupportedEquiWidth));
 	}
-	auto any_type = TypeName::VARIABLE("T");
+	auto any_type = TypePattern::VARIABLE("T");
 	overloads.AddFunction(ScalarFunction(FunctionSignature()
 	                                         .AddVariable("T")
 	                                         .AddParameter("min", any_type)
@@ -549,8 +549,8 @@ ScalarFunctionSet EquiWidthBinsFun::GetFunctions() {
 	ScalarFunction function(FunctionSignature()
 	                            .AddVariable("MIN")
 	                            .AddVariable("MAX")
-	                            .AddParameter("min", TypeName::VARIABLE("MIN"))
-	                            .AddParameter("max", TypeName::VARIABLE("MAX"))
+	                            .AddParameter("min", TypePattern::VARIABLE("MIN"))
+	                            .AddParameter("max", TypePattern::VARIABLE("MAX"))
 	                            .AddParameter("bin_count", LogicalType::BIGINT)
 	                            .AddParameter("nice_rounding", LogicalType::BOOLEAN)
 	                            .SetReturnType(ReturnType::ANY(EquiWidthReturnType)),

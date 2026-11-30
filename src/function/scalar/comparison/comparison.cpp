@@ -131,8 +131,8 @@ static ScalarFunction GetComparisonFunctionInternal(const string &name) {
 	                              FunctionSignature()
 	                                  .AddVariable("T")
 	                                  .AddVariable("U")
-	                                  .AddParameter("left", TypeName::VARIABLE("T"))
-	                                  .AddParameter("right", TypeName::VARIABLE("U"))
+	                                  .AddParameter("left", TypePattern::VARIABLE("T"))
+	                                  .AddParameter("right", TypePattern::VARIABLE("U"))
 	                                  .SetReturnType(LogicalType::BOOLEAN),
 	                              ComparisonFunction<TYPE>, ComparisonBind<TYPE>);
 	comparison_fun.SetGetExpressionTypeCallback(ComparisonGetExpressionType<TYPE>);

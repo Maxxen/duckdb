@@ -1254,8 +1254,8 @@ static void RegisterNamedArgumentFunction(ExtensionLoader &loader) {
 	{
 		FunctionSignature sig;
 		sig.AddVariable("T");
-		sig.AddArgs("args", TypeName::VARIABLE("T"));
-		sig.AddKwargs("kwargs", TypeName::VARIABLE("T"));
+		sig.AddArgs("args", TypePattern::VARIABLE("T"));
+		sig.AddKwargs("kwargs", TypePattern::VARIABLE("T"));
 		sig.SetReturnType(LogicalType::VARCHAR);
 		ScalarFunction fn("test_args_template", std::move(sig), TestFunctionArgs<23>);
 		fn.SetNullHandling(NH::SPECIAL_HANDLING);

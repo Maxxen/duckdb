@@ -75,11 +75,11 @@ static ScalarFunction GetStructPackFunction() {
 	// expression's name as the field name). row produces an unnamed TUPLE, so it ignores the names of its arguments
 	FunctionSignature signature;
 	if (IS_STRUCT_PACK) {
-		signature.AddNamedPack("KV").AddKwargs("kwargs", TypeName::NAMED_PACK("KV"));
-		signature.SetReturnType(TypeName(Identifier("STRUCT"), {TypeName::NAMED_PACK("KV")}));
+		signature.AddNamedPack("KV").AddKwargs("kwargs", TypePattern::NAMED_PACK("KV"));
+		signature.SetReturnType(TypePattern(Identifier("STRUCT"), {TypePattern::NAMED_PACK("KV")}));
 	} else {
-		signature.AddPack("T").AddArgs("args", TypeName::PACK("T"));
-		signature.SetReturnType(TypeName::TUPLE({TypeName::PACK("T")}));
+		signature.AddPack("T").AddArgs("args", TypePattern::PACK("T"));
+		signature.SetReturnType(TypePattern::TUPLE({TypePattern::PACK("T")}));
 	}
 	ScalarFunction fun(IS_STRUCT_PACK ? "struct_pack" : "row", std::move(signature), StructPackFunction,
 	                   VariableReturnBindData::Bind, StructPackStats);

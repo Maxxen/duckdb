@@ -26,10 +26,10 @@ void ListFinalize(Vector &states_vector, AggregateFinalizeInputData &aggr_input_
 
 AggregateFunction ListFun::GetFunction() {
 	auto func = AggregateFunction(
-	    {}, TypeName::LIST(TypeName::VARIABLE("T")), AggregateFunction::StateSize<ListAggState>,
+	    {}, TypePattern::LIST(TypePattern::VARIABLE("T")), AggregateFunction::StateSize<ListAggState>,
 	    AggregateFunction::StateInitialize<ListAggState, ListFunction>, ListUpdateFunction<>,
 	    ListCombineFunction<ListFunction>, ListFinalize, ListClusterUpdate<>, nullptr, nullptr, nullptr);
-	func.GetSignature().AddVariable("T").AddParameter("arg", TypeName::VARIABLE("T"));
+	func.GetSignature().AddVariable("T").AddParameter("arg", TypePattern::VARIABLE("T"));
 	AggregateFunction::WireStructStateType<ListAggState>(func);
 
 	return func;

@@ -100,7 +100,7 @@ ScalarFunction ListTransformFun::GetFunction() {
 	// the bind builds the list of what the lambda returns
 	ScalarFunction fun(FunctionSignature()
 	                       .AddVariable("T")
-	                       .AddParameter("list", TypeName::LIST(TypeName::VARIABLE("T")))
+	                       .AddParameter("list", TypePattern::LIST(TypePattern::VARIABLE("T")))
 	                       .AddParameter("lambda", LogicalType::LAMBDA)
 	                       .SetReturnType(ReturnType::ANY()),
 	                   LambdaFunctions::ListTransformFunction, ListTransformBind);

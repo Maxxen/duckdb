@@ -56,14 +56,14 @@ static unique_ptr<Expression> BindMapContainsExpression(FunctionBindExpressionIn
 }
 
 ScalarFunction MapContainsFun::GetFunction() {
-	auto key_type = TypeName::VARIABLE("K");
-	auto val_type = TypeName::VARIABLE("V");
+	auto key_type = TypePattern::VARIABLE("K");
+	auto val_type = TypePattern::VARIABLE("V");
 
 	ScalarFunction fun("map_contains", {}, LogicalType::BOOLEAN, MapContainsFunction);
 	fun.GetSignature()
 	    .AddVariable("K")
 	    .AddVariable("V")
-	    .AddParameter("map", TypeName::MAP(key_type, val_type))
+	    .AddParameter("map", TypePattern::MAP(key_type, val_type))
 	    .AddParameter("key", key_type);
 	fun.SetNullHandling(FunctionNullHandling::SPECIAL_HANDLING);
 	fun.SetBindExpressionCallback(BindMapContainsExpression);

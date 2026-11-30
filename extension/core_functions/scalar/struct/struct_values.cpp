@@ -59,13 +59,13 @@ ScalarFunctionSet StructValuesFun::GetFunctions() {
 	set.AddFunction(
 	    ScalarFunction(FunctionSignature()
 	                       .AddNamedPack("KW")
-	                       .AddParameter("struct", TypeName(Identifier("STRUCT"), {TypeName::NAMED_PACK("KW")}))
-	                       .SetReturnType(TypeName::TUPLE({TypeName::PACK("KW")})),
+	                       .AddParameter("struct", TypePattern(Identifier("STRUCT"), {TypePattern::NAMED_PACK("KW")}))
+	                       .SetReturnType(TypePattern::TUPLE({TypePattern::PACK("KW")})),
 	                   StructValuesFunction));
 	set.AddFunction(ScalarFunction(FunctionSignature()
 	                                   .AddPack("T")
-	                                   .AddParameter("struct", TypeName::TUPLE({TypeName::PACK("T")}))
-	                                   .SetReturnType(TypeName::TUPLE({TypeName::PACK("T")})),
+	                                   .AddParameter("struct", TypePattern::TUPLE({TypePattern::PACK("T")}))
+	                                   .SetReturnType(TypePattern::TUPLE({TypePattern::PACK("T")})),
 	                               StructValuesFunction));
 	return set;
 }

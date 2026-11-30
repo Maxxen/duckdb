@@ -292,7 +292,7 @@ unique_ptr<BaseStatistics> CountPropagateStats(ClientContext &context, BoundAggr
 AggregateFunction CountFunctionBase::GetFunction() {
 	AggregateFunction fun(FunctionSignature()
 	                          .AddVariable("T")
-	                          .AddParameter("arg", TypeName::VARIABLE("T"))
+	                          .AddParameter("arg", TypePattern::VARIABLE("T"))
 	                          .SetReturnType(LogicalType::BIGINT),
 	                      AggregateFunction::StateSize<int64_t>,
 	                      AggregateFunction::StateInitialize<int64_t, CountFunction>, CountFunction::CountScatter,

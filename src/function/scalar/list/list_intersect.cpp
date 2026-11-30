@@ -125,11 +125,12 @@ static unique_ptr<FunctionData> ListIntersectBind(BindScalarFunctionInput &input
 }
 
 ScalarFunction ListIntersectFun::GetFunction() {
-	auto fun = ScalarFunction({}, TypeName::LIST(TypeName::VARIABLE("T")), ListIntersectFunction, ListIntersectBind);
+	auto fun =
+	    ScalarFunction({}, TypePattern::LIST(TypePattern::VARIABLE("T")), ListIntersectFunction, ListIntersectBind);
 	fun.GetSignature()
 	    .AddVariable("T")
-	    .AddParameter("list1", TypeName::LIST(TypeName::VARIABLE("T")))
-	    .AddParameter("list2", TypeName::LIST(TypeName::VARIABLE("T")));
+	    .AddParameter("list1", TypePattern::LIST(TypePattern::VARIABLE("T")))
+	    .AddParameter("list2", TypePattern::LIST(TypePattern::VARIABLE("T")));
 	fun.SetNullHandling(FunctionNullHandling::SPECIAL_HANDLING);
 	return fun;
 }

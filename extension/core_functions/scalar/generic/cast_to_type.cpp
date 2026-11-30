@@ -27,9 +27,9 @@ ScalarFunction CastToTypeFun::GetFunction() {
 	auto fun = ScalarFunction(FunctionSignature()
 	                              .AddVariable("T")
 	                              .AddVariable("U")
-	                              .AddParameter("param", TypeName::VARIABLE("T"))
-	                              .AddParameter("type", TypeName::VARIABLE("U"))
-	                              .SetReturnType(TypeName::VARIABLE("U")),
+	                              .AddParameter("param", TypePattern::VARIABLE("T"))
+	                              .AddParameter("type", TypePattern::VARIABLE("U"))
+	                              .SetReturnType(TypePattern::VARIABLE("U")),
 	                          CastToTypeFunction);
 	fun.SetNullHandling(FunctionNullHandling::SPECIAL_HANDLING);
 	// the result has the type of the second argument as it is, the collations of the arguments are not combined

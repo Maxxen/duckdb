@@ -321,7 +321,7 @@ TableFunction JSONFunctions::GetReadSingleJSONFileTableFunction(shared_ptr<JSONS
 	TableFunction table_function("read_single_json_file",
 	                             FunctionSignature()
 	                                 .AddVariable("T")
-	                                 .AddPositionalOnly("file", TypeName::VARIABLE("T"))
+	                                 .AddPositionalOnly("file", TypePattern::VARIABLE("T"))
 	                                 .SetReturnType(ReturnType::TABLE()),
 	                             ReadSingleJSONFileFunction, ReadSingleJSONFileBind, ReadSingleJSONFileInitGlobal,
 	                             ReadSingleJSONFileInitLocal);

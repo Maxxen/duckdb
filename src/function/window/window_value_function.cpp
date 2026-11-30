@@ -598,13 +598,13 @@ static WindowFunction GetLeadLagFunction(const char *name, const ExpressionType 
 //! (col T, offset BIGINT := 1, default D := NULL) -> T. The default value is of a template of its own: it is
 //! force-cast to the return type, not unified with it
 static FunctionSignature GetLeadLagSignature() {
-	auto value_type = TypeName::VARIABLE("T");
+	auto value_type = TypePattern::VARIABLE("T");
 	return FunctionSignature()
 	    .AddVariable("T")
 	    .AddVariable("D")
 	    .AddParameter("col", value_type)
 	    .AddParameter("offset", LogicalType::BIGINT, Value::BIGINT(1))
-	    .AddParameter("default", TypeName::VARIABLE("D"), Value(LogicalTypeId::SQLNULL))
+	    .AddParameter("default", TypePattern::VARIABLE("D"), Value(LogicalTypeId::SQLNULL))
 	    .SetReturnType(value_type);
 }
 
@@ -619,7 +619,7 @@ WindowFunction LeadFun::GetTypedFunction(const LogicalType &type, idx_t nargs) {
 	if (nargs > 2) {
 		signature.AddParameter("default", type, Value(LogicalTypeId::SQLNULL));
 	} else {
-		signature.AddVariable("D").AddParameter("default", TypeName::VARIABLE("D"), Value(LogicalTypeId::SQLNULL));
+		signature.AddVariable("D").AddParameter("default", TypePattern::VARIABLE("D"), Value(LogicalTypeId::SQLNULL));
 	}
 	signature.SetReturnType(type);
 	return GetLeadLagFunction(Name, ExpressionType::WINDOW_LEAD, std::move(signature));
@@ -896,7 +896,7 @@ void WindowFirstValueExecutor::StreamData(ExecutionContext &context, DataChunk &
 
 WindowFunction FirstValueFun::GetFunction() {
 	// the value is returned as it is passed
-	auto type = TypeName::VARIABLE("T");
+	auto type = TypePattern::VARIABLE("T");
 	WindowFunction fun(
 	    Name, FunctionSignature().AddVariable("T").AddParameter("expr", type).SetReturnType(type),
 	    ExpressionType::WINDOW_FIRST_VALUE, WindowFirstValueExecutor::Bind, WindowFirstValueExecutor::GetBounds,
@@ -1022,7 +1022,7 @@ void WindowLastValueExecutor::StreamData(ExecutionContext &context, DataChunk &i
 
 WindowFunction LastValueFun::GetFunction() {
 	// the value is returned as it is passed
-	auto type = TypeName::VARIABLE("T");
+	auto type = TypePattern::VARIABLE("T");
 	WindowFunction fun(
 	    Name, FunctionSignature().AddVariable("T").AddParameter("expr", type).SetReturnType(type),
 	    ExpressionType::WINDOW_LAST_VALUE, WindowLastValueExecutor::Bind, WindowLastValueExecutor::GetBounds,
@@ -1203,7 +1203,7 @@ void WindowNthValueStreamingState::StreamData(ExecutionContext &context, DataChu
 
 WindowFunction NthValueFun::GetFunction() {
 	// the value is returned as it is passed
-	auto type = TypeName::VARIABLE("T");
+	auto type = TypePattern::VARIABLE("T");
 	WindowFunction fun(
 	    Name,
 	    FunctionSignature()
@@ -1844,7 +1844,7 @@ void WindowFillLocalState::Finalizer(ExecutionContext &context, CollectionPtr co
 
 WindowFunction FillFun::GetFunction() {
 	// the value is returned as it is passed
-	auto type = TypeName::VARIABLE("T");
+	auto type = TypePattern::VARIABLE("T");
 	WindowFunction fun(Name, FunctionSignature().AddVariable("T").AddParameter("expr", type).SetReturnType(type),
 	                   ExpressionType::WINDOW_FILL, WindowFillExecutor::Bind, WindowFillLocalState::GetBounds,
 	                   WindowFillExecutor::GetSharing, WindowFillExecutor::GetGlobal, WindowFillExecutor::GetLocal,

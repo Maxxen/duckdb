@@ -148,7 +148,7 @@ ScalarFunction CastFun::GetFunction() {
 	ScalarFunction cast_fun("__cast",
 	                        FunctionSignature()
 	                            .AddVariable("T")
-	                            .AddParameter("value", TypeName::VARIABLE("T"))
+	                            .AddParameter("value", TypePattern::VARIABLE("T"))
 	                            .SetReturnType(ReturnType::ANY()),
 	                        CastFunction, BindCastFun);
 	cast_fun.SetToStringCallback(CastToString);

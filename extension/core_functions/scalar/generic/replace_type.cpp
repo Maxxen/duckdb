@@ -36,9 +36,9 @@ ScalarFunction ReplaceTypeFun::GetFunction() {
 	                              .AddVariable("T")
 	                              .AddVariable("U")
 	                              .AddVariable("V")
-	                              .AddParameter("param", TypeName::VARIABLE("T"))
-	                              .AddParameter("type1", TypeName::VARIABLE("U"))
-	                              .AddParameter("type2", TypeName::VARIABLE("V"))
+	                              .AddParameter("param", TypePattern::VARIABLE("T"))
+	                              .AddParameter("type1", TypePattern::VARIABLE("U"))
+	                              .AddParameter("type2", TypePattern::VARIABLE("V"))
 	                              .SetReturnType(ReturnType::ANY(ReplaceTypeReturnType)),
 	                          ReplaceTypeFunction);
 	fun.SetNullHandling(FunctionNullHandling::SPECIAL_HANDLING);

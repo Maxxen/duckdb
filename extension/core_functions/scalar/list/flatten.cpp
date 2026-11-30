@@ -158,9 +158,10 @@ unique_ptr<BaseStatistics> ListFlattenStats(ClientContext &context, FunctionStat
 } // namespace
 
 ScalarFunction ListFlattenFun::GetFunction() {
-	ScalarFunction fun({}, TypeName::LIST(TypeName::VARIABLE("T")), ListFlattenFunction, nullptr, ListFlattenStats);
+	ScalarFunction fun({}, TypePattern::LIST(TypePattern::VARIABLE("T")), ListFlattenFunction, nullptr,
+	                   ListFlattenStats);
 	fun.GetSignature().AddVariable("T").AddParameter("nested_list",
-	                                                 TypeName::LIST(TypeName::LIST(TypeName::VARIABLE("T"))));
+	                                                 TypePattern::LIST(TypePattern::LIST(TypePattern::VARIABLE("T"))));
 	return fun;
 }
 

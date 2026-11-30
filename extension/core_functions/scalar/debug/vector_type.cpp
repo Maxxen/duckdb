@@ -16,7 +16,7 @@ static void VectorTypeFunction(DataChunk &input, ExpressionState &state, Vector 
 ScalarFunction VectorTypeFun::GetFunction() {
 	auto vector_type_fun = ScalarFunction(FunctionSignature()
 	                                          .AddVariable("T")
-	                                          .AddParameter("col", TypeName::VARIABLE("T"))
+	                                          .AddParameter("col", TypePattern::VARIABLE("T"))
 	                                          .SetReturnType(LogicalType::VARCHAR),
 	                                      VectorTypeFunction);
 	vector_type_fun.SetNullHandling(FunctionNullHandling::SPECIAL_HANDLING);

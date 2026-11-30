@@ -265,10 +265,10 @@ unique_ptr<FunctionData> ArrayLengthBinaryBind(BindScalarFunctionInput &input) {
 
 //! The length of a list and of an array of any size - an array is not cast to a list
 void AddListLengthFunctions(ScalarFunctionSet &set) {
-	auto element_type = TypeName::VARIABLE("T");
+	auto element_type = TypePattern::VARIABLE("T");
 	ScalarFunction list_fun(FunctionSignature()
 	                            .AddVariable("T")
-	                            .AddParameter("list", TypeName::LIST(element_type))
+	                            .AddParameter("list", TypePattern::LIST(element_type))
 	                            .SetReturnType(LogicalType::BIGINT),
 	                        ListLengthFunction);
 	list_fun.SetStatisticsCallback(ListLengthPropagateStats);
@@ -277,7 +277,7 @@ void AddListLengthFunctions(ScalarFunctionSet &set) {
 	ScalarFunction array_fun(FunctionSignature()
 	                             .AddVariable("T")
 	                             .AddVariable("N", TypeVariable::Kind::INTEGER)
-	                             .AddParameter("list", TypeName::ARRAY(element_type, TypeName::VARIABLE("N")))
+	                             .AddParameter("list", TypePattern::ARRAY(element_type, TypePattern::VARIABLE("N")))
 	                             .SetReturnType(LogicalType::BIGINT),
 	                         ArrayLengthFunction);
 	set.AddFunction(array_fun);
@@ -318,10 +318,10 @@ ScalarFunctionSet ArrayLengthFun::GetFunctions() {
 
 	AddListLengthFunctions(array_length);
 
-	auto element_type = TypeName::VARIABLE("T");
+	auto element_type = TypePattern::VARIABLE("T");
 	ScalarFunction list_fun(FunctionSignature()
 	                            .AddVariable("T")
-	                            .AddParameter("list", TypeName::LIST(element_type))
+	                            .AddParameter("list", TypePattern::LIST(element_type))
 	                            .AddParameter("dimension", LogicalType::BIGINT)
 	                            .SetReturnType(LogicalType::BIGINT),
 	                        ListLengthBinaryFunction);
@@ -330,7 +330,7 @@ ScalarFunctionSet ArrayLengthFun::GetFunctions() {
 	ScalarFunction array_fun(FunctionSignature()
 	                             .AddVariable("T")
 	                             .AddVariable("N", TypeVariable::Kind::INTEGER)
-	                             .AddParameter("list", TypeName::ARRAY(element_type, TypeName::VARIABLE("N")))
+	                             .AddParameter("list", TypePattern::ARRAY(element_type, TypePattern::VARIABLE("N")))
 	                             .AddParameter("dimension", LogicalType::BIGINT)
 	                             .SetReturnType(LogicalType::BIGINT),
 	                         ArrayLengthBinaryFunction, ArrayLengthBinaryBind);

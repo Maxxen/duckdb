@@ -462,25 +462,25 @@ ScalarFunctionSet ListSortFun::GetFunctions() {
 	// one parameter: list
 	ScalarFunction sort(FunctionSignature()
 	                        .AddVariable("T")
-	                        .AddParameter("list", TypeName::LIST(TypeName::VARIABLE("T")))
-	                        .SetReturnType(TypeName::LIST(TypeName::VARIABLE("T"))),
+	                        .AddParameter("list", TypePattern::LIST(TypePattern::VARIABLE("T")))
+	                        .SetReturnType(TypePattern::LIST(TypePattern::VARIABLE("T"))),
 	                    ListSortFunction, ListNormalSortBind);
 
 	// two parameters: list, order
 	ScalarFunction sort_order(FunctionSignature()
 	                              .AddVariable("T")
-	                              .AddParameter("list", TypeName::LIST(TypeName::VARIABLE("T")))
+	                              .AddParameter("list", TypePattern::LIST(TypePattern::VARIABLE("T")))
 	                              .AddParameter("sort_order", LogicalType::VARCHAR)
-	                              .SetReturnType(TypeName::LIST(TypeName::VARIABLE("T"))),
+	                              .SetReturnType(TypePattern::LIST(TypePattern::VARIABLE("T"))),
 	                          ListSortFunction, ListNormalSortBind);
 
 	// three parameters: list, order, null order
 	ScalarFunction sort_orders(FunctionSignature()
 	                               .AddVariable("T")
-	                               .AddParameter("list", TypeName::LIST(TypeName::VARIABLE("T")))
+	                               .AddParameter("list", TypePattern::LIST(TypePattern::VARIABLE("T")))
 	                               .AddParameter("sort_order", LogicalType::VARCHAR)
 	                               .AddParameter("null_order", LogicalType::VARCHAR)
-	                               .SetReturnType(TypeName::LIST(TypeName::VARIABLE("T"))),
+	                               .SetReturnType(TypePattern::LIST(TypePattern::VARIABLE("T"))),
 	                           ListSortFunction, ListNormalSortBind);
 	SetListSortSerialization(sort);
 	SetListSortSerialization(sort_order);
@@ -494,7 +494,7 @@ ScalarFunctionSet ListSortFun::GetFunctions() {
 }
 
 ScalarFunctionSet ListGradeUpFun::GetFunctions() {
-	auto list_type = TypeName::LIST(TypeName::VARIABLE("T"));
+	auto list_type = TypePattern::LIST(TypePattern::VARIABLE("T"));
 	auto positions_type = LogicalType::LIST(LogicalType::BIGINT);
 	// one parameter: list
 	ScalarFunction sort(
@@ -532,16 +532,16 @@ ScalarFunctionSet ListReverseSortFun::GetFunctions() {
 	// one parameter: list
 	ScalarFunction sort_reverse(FunctionSignature()
 	                                .AddVariable("T")
-	                                .AddParameter("list", TypeName::LIST(TypeName::VARIABLE("T")))
-	                                .SetReturnType(TypeName::LIST(TypeName::VARIABLE("T"))),
+	                                .AddParameter("list", TypePattern::LIST(TypePattern::VARIABLE("T")))
+	                                .SetReturnType(TypePattern::LIST(TypePattern::VARIABLE("T"))),
 	                            ListSortFunction, ListReverseSortBind);
 
 	// two parameters: list, null order
 	ScalarFunction sort_reverse_null_order(FunctionSignature()
 	                                           .AddVariable("T")
-	                                           .AddParameter("list", TypeName::LIST(TypeName::VARIABLE("T")))
+	                                           .AddParameter("list", TypePattern::LIST(TypePattern::VARIABLE("T")))
 	                                           .AddParameter("null_order", LogicalType::VARCHAR)
-	                                           .SetReturnType(TypeName::LIST(TypeName::VARIABLE("T"))),
+	                                           .SetReturnType(TypePattern::LIST(TypePattern::VARIABLE("T"))),
 	                                       ListSortFunction, ListReverseSortBind);
 	SetListSortSerialization(sort_reverse);
 	SetListSortSerialization(sort_reverse_null_order);

@@ -93,7 +93,7 @@ void UnnestTableFunction::RegisterFunction(BuiltinFunctions &set) {
 	TableFunction unnest_function("unnest",
 	                              FunctionSignature()
 	                                  .AddVariable("T")
-	                                  .AddPositionalOnly("list", TypeName::VARIABLE("T"))
+	                                  .AddPositionalOnly("list", TypePattern::VARIABLE("T"))
 	                                  .SetReturnType(ReturnType::TABLE()),
 	                              nullptr, UnnestBind, UnnestInit, UnnestLocalInit);
 	unnest_function.in_out_function = UnnestFunction;

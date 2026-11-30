@@ -252,9 +252,9 @@ ScalarFunction BetweenFun::GetFunction() {
 	                               .AddVariable("T")
 	                               .AddVariable("U")
 	                               .AddVariable("V")
-	                               .AddParameter("input", TypeName::VARIABLE("T"))
-	                               .AddParameter("lower", TypeName::VARIABLE("U"))
-	                               .AddParameter("upper", TypeName::VARIABLE("V"))
+	                               .AddParameter("input", TypePattern::VARIABLE("T"))
+	                               .AddParameter("lower", TypePattern::VARIABLE("U"))
+	                               .AddParameter("upper", TypePattern::VARIABLE("V"))
 	                               .SetReturnType(LogicalType::BOOLEAN),
 	                           BetweenFunction, BindBetweenFun);
 	between_fun.SetNullHandling(FunctionNullHandling::SPECIAL_HANDLING);

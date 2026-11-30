@@ -170,9 +170,9 @@ ScalarFunctionSet ListExtractFun::GetFunctions() {
 	// the arguments and return types are actually set in the binder function
 	ScalarFunction lfun(FunctionSignature()
 	                        .AddVariable("T")
-	                        .AddParameter("list", TypeName::LIST(TypeName::VARIABLE("T")))
+	                        .AddParameter("list", TypePattern::LIST(TypePattern::VARIABLE("T")))
 	                        .AddParameter("index", LogicalType::BIGINT)
-	                        .SetReturnType(TypeName::VARIABLE("T")),
+	                        .SetReturnType(TypePattern::VARIABLE("T")),
 	                    ListExtractFunction, ListExtractBind, ListExtractStats);
 
 	ScalarFunction sfun({LogicalType::VARCHAR, LogicalType::BIGINT}, LogicalType::VARCHAR, ListExtractFunction,
@@ -192,9 +192,9 @@ ScalarFunctionSet ArrayExtractFun::GetFunctions() {
 	// the arguments and return types are actually set in the binder function
 	ScalarFunction lfun(FunctionSignature()
 	                        .AddVariable("T")
-	                        .AddParameter("list", TypeName::LIST(TypeName::VARIABLE("T")))
+	                        .AddParameter("list", TypePattern::LIST(TypePattern::VARIABLE("T")))
 	                        .AddParameter("index", LogicalType::BIGINT)
-	                        .SetReturnType(TypeName::VARIABLE("T")),
+	                        .SetReturnType(TypePattern::VARIABLE("T")),
 	                    ListExtractFunction, ListExtractBind, ListExtractStats);
 
 	ScalarFunction sfun({}, LogicalType::VARCHAR, ListExtractFunction, StringExtractBind);

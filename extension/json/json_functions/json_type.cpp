@@ -45,7 +45,8 @@ ScalarFunctionSet JSONFunctions::GetTypeFunction() {
 	set.ApplyToFunctions([](ScalarFunction &func) {
 		const auto &sig = func.GetSignature();
 		if (sig.GetParameterCount() == 1 &&
-		    sig.GetParameter(0).GetTypeName().GetName() == LogicalType::JSON_TYPE_NAME) {
+		    (sig.GetParameter(0).GetTypeName().GetKind() == TypePattern::Kind::TYPE &&
+		     sig.GetParameter(0).GetTypeName().Cast<TypePatternType>().name == LogicalType::JSON_TYPE_NAME)) {
 			return;
 		}
 		func.SetFallible();

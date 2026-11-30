@@ -126,7 +126,7 @@ unique_ptr<Expression> FunctionBinder::BindScalarWindowFunction(BoundWindowExpre
 	FunctionSignature signature;
 	for (idx_t col_idx = 0; col_idx < input_types.size(); ++col_idx) {
 		auto variable = "T" + to_string(col_idx);
-		signature.AddVariable(Identifier(variable)).AddParameter(TypeName::VARIABLE(variable));
+		signature.AddVariable(Identifier(variable)).AddParameter(TypePattern::VARIABLE(variable));
 	}
 	signature.SetReturnType(ReturnType::ANY());
 	ScalarFunction scalar(wexpr.GetName(), std::move(signature), WindowScalarFunc);

@@ -640,7 +640,7 @@ unique_ptr<FunctionData> ApproxQuantileDecimalDeserialize(Deserializer &deserial
 
 AggregateFunction GetApproxQuantileDecimal() {
 	// stub function - the kernel is set during bind or deserialize
-	auto decimal_type = TypeName::DECIMAL(TypeName::VARIABLE("W"), TypeName::VARIABLE("S"));
+	auto decimal_type = TypePattern::DECIMAL(TypePattern::VARIABLE("W"), TypePattern::VARIABLE("S"));
 	AggregateFunction fun(FunctionSignature()
 	                          .AddVariable("W", TypeVariable::Kind::INTEGER)
 	                          .AddVariable("S", TypeVariable::Kind::INTEGER)
@@ -675,13 +675,13 @@ AggregateFunction GetApproxQuantileWidenedTimestamp(const LogicalType &type) {
 
 AggregateFunction GetApproxQuantileDecimalList() {
 	// stub function - the kernel is set during bind or deserialize
-	auto decimal_type = TypeName::DECIMAL(TypeName::VARIABLE("W"), TypeName::VARIABLE("S"));
+	auto decimal_type = TypePattern::DECIMAL(TypePattern::VARIABLE("W"), TypePattern::VARIABLE("S"));
 	AggregateFunction fun(FunctionSignature()
 	                          .AddVariable("W", TypeVariable::Kind::INTEGER)
 	                          .AddVariable("S", TypeVariable::Kind::INTEGER)
 	                          .AddParameter("x", decimal_type)
 	                          .AddParameter("pos", LogicalType::LIST(LogicalType::FLOAT))
-	                          .SetReturnType(TypeName::LIST(decimal_type)),
+	                          .SetReturnType(TypePattern::LIST(decimal_type)),
 	                      nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, BindApproxQuantileDecimalList);
 	fun.SetSerializeCallback(ApproximateQuantileBindData::Serialize);
 	fun.SetDeserializeCallback(ApproxQuantileDecimalDeserialize);

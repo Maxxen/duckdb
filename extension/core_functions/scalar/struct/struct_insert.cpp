@@ -106,9 +106,9 @@ static unique_ptr<ParsedExpression> StructInsertUnbind(FunctionUnbindInput &inpu
 ScalarFunction StructInsertFun::GetFunction() {
 	ScalarFunction fun(FunctionSignature()
 	                       .AddNamedPack("KV")
-	                       .AddParameter("struct", TypeName(Identifier("STRUCT"), {TypeName::NAMED_PACK("KV")}))
+	                       .AddParameter("struct", TypePattern(Identifier("STRUCT"), {TypePattern::NAMED_PACK("KV")}))
 	                       .AddNamedPack("N")
-	                       .AddKwargs("kwargs", TypeName::NAMED_PACK("N"))
+	                       .AddKwargs("kwargs", TypePattern::NAMED_PACK("N"))
 	                       .SetReturnType(ReturnType::ANY(StructInsertReturnType)),
 	                   StructInsertFunction, VariableReturnBindData::Bind, StructInsertStats);
 	fun.SetNullHandling(FunctionNullHandling::SPECIAL_HANDLING);

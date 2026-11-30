@@ -34,8 +34,8 @@ TypeConstructor TypeConstructor::Identity(Identifier name) {
 TypeConstructor TypeConstructor::Unchecked(Identifier name, bind_logical_type_function_t bind) {
 	// accepts anything, the bind function validates the arguments itself
 	auto signature = Signature();
-	signature.AddPack("T").AddArgs("args", TypeName::PACK("T"));
-	signature.AddNamedPack("KV").AddKwargs("kwargs", TypeName::NAMED_PACK("KV"));
+	signature.AddPack("T").AddArgs("args", TypePattern::PACK("T"));
+	signature.AddNamedPack("KV").AddKwargs("kwargs", TypePattern::NAMED_PACK("KV"));
 	return TypeConstructor(std::move(name), std::move(signature), bind);
 }
 

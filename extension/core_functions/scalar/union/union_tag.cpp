@@ -40,7 +40,7 @@ ScalarFunction UnionTagFun::GetFunction() {
 	// TODO: Statistics?
 	ScalarFunction fun(FunctionSignature()
 	                       .AddNamedPack("KV")
-	                       .AddParameter("union", TypeName(Identifier("UNION"), {TypeName::NAMED_PACK("KV")}))
+	                       .AddParameter("union", TypePattern(Identifier("UNION"), {TypePattern::NAMED_PACK("KV")}))
 	                       .SetReturnType(ReturnType::ANY(UnionTagReturnType)),
 	                   UnionTagFunction);
 	return fun;

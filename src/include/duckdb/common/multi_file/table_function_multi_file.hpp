@@ -452,7 +452,7 @@ private:
 	bool ParseNamedParameter(const Identifier &key, const Value &val, TableFunctionFileReaderOptions &options) const;
 	//! The name and type of the wrapped function's option of that name or alias - a keyword-only parameter or an
 	//! option its "**kwargs" declares - or empty if it declares none
-	optional<pair<Identifier, TypeName>> GetDeclaredOption(const Identifier &key) const;
+	optional<pair<Identifier, TypePattern>> GetDeclaredOption(const Identifier &key) const;
 	//! Release the per-file bind data that is only needed while combining schemas
 	static void ReleaseBindData(const vector<shared_ptr<BaseUnionData>> &union_data);
 

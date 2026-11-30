@@ -431,8 +431,9 @@ FunctionSignature DecimalOperandSignature(idx_t count) {
 }
 
 //! A decimal of the width and scale its argument is of
-TypeName DecimalOperand(idx_t index) {
-	return TypeName::DECIMAL(TypeName::VARIABLE("W" + to_string(index)), TypeName::VARIABLE("S" + to_string(index)));
+TypePattern DecimalOperand(idx_t index) {
+	return TypePattern::DECIMAL(TypePattern::VARIABLE("W" + to_string(index)),
+	                            TypePattern::VARIABLE("S" + to_string(index)));
 }
 
 //! Computes the result type of a decimal addition, subtraction or modulo over the given input types
@@ -596,7 +597,7 @@ ScalarFunction AddFunction::GetFunction(const LogicalType &type) {
 	D_ASSERT(type.IsNumeric());
 	// a decimal is returned as the decimal it is passed as
 	const bool is_decimal = type.id() == LogicalTypeId::DECIMAL;
-	auto operand_type = is_decimal ? DecimalOperand(1) : TypeName(type);
+	auto operand_type = is_decimal ? DecimalOperand(1) : TypePattern(type);
 	auto signature = is_decimal ? DecimalOperandSignature(1) : FunctionSignature();
 	ScalarFunction fn("+", signature.AddParameter(operand_type).SetReturnType(operand_type),
 	                  ScalarFunction::NopFunction);

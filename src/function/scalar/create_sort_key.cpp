@@ -1510,9 +1510,9 @@ ScalarFunction CreateSortKeyFun::GetFunction() {
 	ScalarFunction sort_key_function("create_sort_key",
 	                                 FunctionSignature()
 	                                     .AddVariable("T")
-	                                     .AddPositionalOnly("key1", TypeName::VARIABLE("T"))
+	                                     .AddPositionalOnly("key1", TypePattern::VARIABLE("T"))
 	                                     .AddPack("A")
-	                                     .AddArgs("args", TypeName::PACK("A"))
+	                                     .AddArgs("args", TypePattern::PACK("A"))
 	                                     .SetReturnType(ReturnType::ANY(CreateSortKeyReturnType)),
 	                                 CreateSortKeyFunction, CreateSortKeyBind);
 	sort_key_function.SetNullHandling(FunctionNullHandling::SPECIAL_HANDLING);
@@ -1535,7 +1535,7 @@ unique_ptr<Expression> DecodeSortKeyFun::Bind(unique_ptr<Expression> sort_key, c
 	bind_data->all_constant = all_constant;
 	ScalarFunction definition(
 	    "decode_sort_key",
-	    FunctionSignature().AddVariable("T").AddParameter(TypeName::VARIABLE("T")).SetReturnType(ReturnType::ANY()),
+	    FunctionSignature().AddVariable("T").AddParameter(TypePattern::VARIABLE("T")).SetReturnType(ReturnType::ANY()),
 	    DecodeSortKeyFunction);
 	vector<unique_ptr<Expression>> children;
 	children.push_back(std::move(sort_key));
@@ -1548,7 +1548,7 @@ ScalarFunction DecodeSortKeyFun::GetFunction() {
 	ScalarFunction sort_key_function("decode_sort_key",
 	                                 FunctionSignature()
 	                                     .AddVariable("T")
-	                                     .AddParameter("sort_key", TypeName::VARIABLE("T"))
+	                                     .AddParameter("sort_key", TypePattern::VARIABLE("T"))
 	                                     .AddParameter("col", LogicalType::VARCHAR)
 	                                     .AddParameter("sort_specifier", LogicalType::VARCHAR)
 	                                     .AddArgs("args", LogicalType::VARCHAR)

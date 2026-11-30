@@ -463,7 +463,7 @@ unique_ptr<FunctionData> BindFirst(BindAggregateFunctionInput &input) {
 template <bool LAST, bool SKIP_NULLS>
 void AddFirstOperator(AggregateFunctionSet &set) {
 	// the value is returned as it is passed
-	auto type = TypeName::VARIABLE("T");
+	auto type = TypePattern::VARIABLE("T");
 	AggregateFunction fun(FunctionSignature().AddVariable("T").AddParameter("arg", type).SetReturnType(type), nullptr,
 	                      nullptr, nullptr, nullptr, nullptr, FunctionNullHandling::DEFAULT_NULL_HANDLING, nullptr,
 	                      BindFirst<LAST, SKIP_NULLS>);

@@ -22,7 +22,7 @@ unique_ptr<BaseStatistics> BarrierStats(ClientContext &context, FunctionStatisti
 
 //! The argument is returned as it is
 ScalarFunction GetBarrierFunction() {
-	auto type = TypeName::VARIABLE("T");
+	auto type = TypePattern::VARIABLE("T");
 	ScalarFunction fun(BarrierFun::Name,
 	                   FunctionSignature().AddVariable("T").AddParameter("arg", type).SetReturnType(type),
 	                   BarrierFunction);

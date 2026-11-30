@@ -58,8 +58,8 @@ ScalarFunction UnionValueFun::GetFunction() {
 	ScalarFunction fun("union_value",
 	                   FunctionSignature()
 	                       .AddNamedPack("KV")
-	                       .AddKwargs("kwargs", TypeName::NAMED_PACK("KV"))
-	                       .SetReturnType(TypeName(Identifier("UNION"), {TypeName::NAMED_PACK("KV")})),
+	                       .AddKwargs("kwargs", TypePattern::NAMED_PACK("KV"))
+	                       .SetReturnType(TypePattern(Identifier("UNION"), {TypePattern::NAMED_PACK("KV")})),
 	                   UnionValueFunction, UnionValueBind);
 	fun.GetProperties().SetRequiresExpressionNames(true);
 	fun.SetNullHandling(FunctionNullHandling::SPECIAL_HANDLING);

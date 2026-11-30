@@ -567,7 +567,7 @@ TableFunction ParquetScanFunction::GetSingleFileFunction() {
 	TableFunction read_parquet("read_single_parquet_file",
 	                           FunctionSignature()
 	                               .AddVariable("T")
-	                               .AddPositionalOnly("file", TypeName::VARIABLE("T"))
+	                               .AddPositionalOnly("file", TypePattern::VARIABLE("T"))
 	                               .SetReturnType(ReturnType::TABLE()),
 	                           ReadSingleParquetFileFunction, ReadSingleParquetFileBind,
 	                           ReadSingleParquetFileInitGlobal, ReadSingleParquetFileInitLocal);

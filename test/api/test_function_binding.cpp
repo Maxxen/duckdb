@@ -16,12 +16,12 @@ static void NoopExec(DataChunk &args, ExpressionState &state, Vector &result) {
 static ScalarFunctionSet GetTemplatedSet() {
 	FunctionSignature sig;
 	sig.AddVariable("T");
-	sig.AddParameter("list", TypeName::LIST(TypeName::VARIABLE("T")));
-	sig.AddParameter("value", TypeName::VARIABLE("T"));
+	sig.AddParameter("list", TypePattern::LIST(TypePattern::VARIABLE("T")));
+	sig.AddParameter("value", TypePattern::VARIABLE("T"));
 	sig.AddArgs("args", LogicalType::VARCHAR);
 	sig.AddKeywordOnly("opt", LogicalType::BIGINT, Value::BIGINT(0));
 	sig.AddKwargs("kwargs", LogicalType::ANY);
-	sig.SetReturnType(TypeName::VARIABLE("T"));
+	sig.SetReturnType(TypePattern::VARIABLE("T"));
 	ScalarFunctionSet set("f");
 	set.AddFunction(ScalarFunction("f", std::move(sig), NoopExec));
 	return set;
@@ -84,9 +84,9 @@ TEST_CASE("Argument mapping preserves defaults, templates and keyword restrictio
 	Connection con(db);
 	FunctionSignature sig;
 	sig.AddVariable("T");
-	sig.AddParameter("a", TypeName::VARIABLE("T"));
-	sig.AddParameter("b", TypeName::VARIABLE("T"), Value::BIGINT(0));
-	sig.SetReturnType(TypeName::VARIABLE("T"));
+	sig.AddParameter("a", TypePattern::VARIABLE("T"));
+	sig.AddParameter("b", TypePattern::VARIABLE("T"), Value::BIGINT(0));
+	sig.SetReturnType(TypePattern::VARIABLE("T"));
 	ScalarFunctionSet set("mapping");
 	set.AddFunction(ScalarFunction("mapping", std::move(sig), NoopExec));
 
@@ -212,7 +212,7 @@ TEST_CASE("Selecting a function deduces the templates of the overload", "[api][f
 		FunctionSignature sig;
 		sig.AddVariable("T");
 		sig.AddParameter("value", LogicalType::INTEGER);
-		sig.SetReturnType(TypeName::VARIABLE("T"));
+		sig.SetReturnType(TypePattern::VARIABLE("T"));
 		ScalarFunctionSet undetermined("u");
 		undetermined.AddFunction(ScalarFunction("u", std::move(sig), NoopExec));
 		selection = FunctionBinder::SelectFunction(*con.context, undetermined, {LogicalType::INTEGER});
@@ -228,14 +228,14 @@ TEST_CASE("A struct parameter of type variables takes the fields of a struct by 
 	con.context->RunFunctionInTransaction([&]() {
 		// second<T, U>(s STRUCT(a T, b U)) -> U
 		ScalarFunctionSet set("second");
-		set.AddFunction(ScalarFunction(
-		    "second",
-		    FunctionSignature()
-		        .AddVariable("T")
-		        .AddVariable("U")
-		        .AddParameter("s", TypeName::STRUCT({{"a", TypeName::VARIABLE("T")}, {"b", TypeName::VARIABLE("U")}}))
-		        .SetReturnType(TypeName::VARIABLE("U")),
-		    NoopExec));
+		set.AddFunction(ScalarFunction("second",
+		                               FunctionSignature()
+		                                   .AddVariable("T")
+		                                   .AddVariable("U")
+		                                   .AddParameter("s", TypePattern::STRUCT({{"a", TypePattern::VARIABLE("T")},
+		                                                                           {"b", TypePattern::VARIABLE("U")}}))
+		                                   .SetReturnType(TypePattern::VARIABLE("U")),
+		                               NoopExec));
 		const auto declared = LogicalType::STRUCT({{"a", LogicalType::INTEGER}, {"b", LogicalType::VARCHAR}});
 
 		auto selection = FunctionBinder::SelectFunction(*con.context, set, {declared});
@@ -263,8 +263,8 @@ TEST_CASE("Selecting a function determines the value variables of the overload",
 	DuckDB db(nullptr);
 	Connection con(db);
 	con.context->RunFunctionInTransaction([&]() {
-		auto array_of = [](TypeName element, const string &size) {
-			return TypeName(Identifier("ARRAY"), {std::move(element), TypeName(Identifier(size))});
+		auto array_of = [](TypePattern element, const string &size) {
+			return TypePattern(Identifier("ARRAY"), {std::move(element), TypePattern(Identifier(size))});
 		};
 		const auto int_array = LogicalType::ARRAY(LogicalType::INTEGER, 3);
 		const auto bigint_array = LogicalType::ARRAY(LogicalType::BIGINT, 3);
@@ -274,8 +274,8 @@ TEST_CASE("Selecting a function determines the value variables of the overload",
 		zeros.AddFunction(ScalarFunction("zeros",
 		                                 FunctionSignature()
 		                                     .AddVariable("N", TypeVariable::Kind::INTEGER)
-		                                     .AddParameter("n", TypeName(Identifier("N")))
-		                                     .SetReturnType(array_of(TypeName(LogicalType::DOUBLE), "N")),
+		                                     .AddParameter("n", TypePattern(Identifier("N")))
+		                                     .SetReturnType(array_of(TypePattern(LogicalType::DOUBLE), "N")),
 		                                 NoopExec));
 		auto selection =
 		    FunctionBinder::SelectFunction(*con.context, zeros, {FunctionCallArgument::Constant(Value::INTEGER(3))});
@@ -302,9 +302,9 @@ TEST_CASE("Selecting a function determines the value variables of the overload",
 		                                FunctionSignature()
 		                                    .AddVariable("T")
 		                                    .AddVariable("N", TypeVariable::Kind::INTEGER)
-		                                    .AddParameter("a", array_of(TypeName(Identifier("T")), "N"))
-		                                    .AddParameter("b", array_of(TypeName(Identifier("T")), "N"))
-		                                    .SetReturnType(array_of(TypeName(Identifier("T")), "N")),
+		                                    .AddParameter("a", array_of(TypePattern(Identifier("T")), "N"))
+		                                    .AddParameter("b", array_of(TypePattern(Identifier("T")), "N"))
+		                                    .SetReturnType(array_of(TypePattern(Identifier("T")), "N")),
 		                                NoopExec));
 		selection = FunctionBinder::SelectFunction(*con.context, same, {int_array, bigint_array});
 		REQUIRE(selection.IsSuccess());
@@ -342,7 +342,7 @@ TEST_CASE("Selecting a function determines the value variables of the overload",
 		REQUIRE_THROWS_WITH(ReturnTypeOf(con, selection.GetBinding()), Catch::Contains("cannot be NULL"));
 
 		// rescaled<W: INTEGER, S: INTEGER>(x DECIMAL(W, S)) -> DECIMAL(W, S): also of the decimal a number is passed as
-		TypeName decimal(Identifier("DECIMAL"), {TypeName(Identifier("W")), TypeName(Identifier("S"))});
+		TypePattern decimal(Identifier("DECIMAL"), {TypePattern(Identifier("W")), TypePattern(Identifier("S"))});
 		ScalarFunctionSet rescaled("rescaled");
 		rescaled.AddFunction(ScalarFunction("rescaled",
 		                                    FunctionSignature()
@@ -372,7 +372,7 @@ TEST_CASE("A value the type of a parameter declares is the one an argument of it
 		    ScalarFunction("integral",
 		                   FunctionSignature()
 		                       .AddVariable("W", TypeVariable::Kind::INTEGER)
-		                       .AddParameter("x", TypeName::DECIMAL(TypeName::VARIABLE("W"), Literal::Integer(0)))
+		                       .AddParameter("x", TypePattern::DECIMAL(TypePattern::VARIABLE("W"), Literal::Integer(0)))
 		                       .SetReturnType(LogicalType::INTEGER),
 		                   NoopExec));
 		// a decimal of the scale is taken as it is
@@ -396,8 +396,8 @@ TEST_CASE("A value the type of a parameter declares is the one an argument of it
 		triple.AddFunction(ScalarFunction("triple",
 		                                  FunctionSignature()
 		                                      .AddVariable("T")
-		                                      .AddParameter("x", TypeName::ARRAY(TypeName::VARIABLE("T"), 3))
-		                                      .SetReturnType(TypeName::VARIABLE("T")),
+		                                      .AddParameter("x", TypePattern::ARRAY(TypePattern::VARIABLE("T"), 3))
+		                                      .SetReturnType(TypePattern::VARIABLE("T")),
 		                                  NoopExec));
 		const auto integers_3 = LogicalType::ARRAY(LogicalType::INTEGER, 3);
 		selection = FunctionBinder::SelectFunction(*con.context, triple, {integers_3});
@@ -507,12 +507,13 @@ TEST_CASE("Of the overloads that match at the same cost the most specific one is
 	Connection con(db);
 	// crs<C: STRING>(g GEOMETRY(C)) says more about its argument than crs(g GEOMETRY)
 	ScalarFunctionSet crs("crs");
-	crs.AddFunction(ScalarFunction("crs",
-	                               FunctionSignature()
-	                                   .AddVariable("C", TypeVariable::Kind::STRING)
-	                                   .AddParameter("g", TypeName(Identifier("GEOMETRY"), {TypeName::VARIABLE("C")}))
-	                                   .SetReturnType(LogicalType::VARCHAR),
-	                               NoopExec));
+	crs.AddFunction(
+	    ScalarFunction("crs",
+	                   FunctionSignature()
+	                       .AddVariable("C", TypeVariable::Kind::STRING)
+	                       .AddParameter("g", TypePattern(Identifier("GEOMETRY"), {TypePattern::VARIABLE("C")}))
+	                       .SetReturnType(LogicalType::VARCHAR),
+	                   NoopExec));
 	crs.AddFunction(ScalarFunction(
 	    "crs", FunctionSignature().AddParameter("g", LogicalType::GEOMETRY()).SetReturnType(LogicalType::VARCHAR),
 	    NoopExec));
@@ -549,14 +550,14 @@ struct SelectionVariable {
 struct SelectionCase {
 	string description;
 	//! The parameter types of every overload
-	vector<vector<TypeName>> overloads;
+	vector<vector<TypePattern>> overloads;
 	vector<LogicalType> arguments;
 	//! The position in "overloads" of the one that is selected, invalid if the call is ambiguous
 	optional_idx selected;
 };
 
 //! A signature of parameters of the given types, that declares the variables the types use
-static FunctionSignature GetSelectionSignature(const vector<TypeName> &parameters) {
+static FunctionSignature GetSelectionSignature(const vector<TypePattern> &parameters) {
 	static const SelectionVariable VARIABLES[] = {{"T", TypeVariable::Kind::TYPE, LogicalTypeId::INVALID},
 	                                              {"U", TypeVariable::Kind::TYPE, LogicalTypeId::INVALID},
 	                                              {"TD", TypeVariable::Kind::TYPE, LogicalTypeId::DECIMAL},
@@ -592,26 +593,26 @@ TEST_CASE("Overloads that match at the same cost are selected by how specific th
 	DuckDB db(nullptr);
 	Connection con(db);
 	// type variables: of any type, of a DECIMAL, of a STRUCT
-	const auto t = TypeName::VARIABLE("T");
-	const auto u = TypeName::VARIABLE("U");
-	const auto t_decimal = TypeName::VARIABLE("TD");
-	const auto u_decimal = TypeName::VARIABLE("UD");
-	const auto t_struct = TypeName::VARIABLE("TS");
-	const TypeName any(LogicalType::ANY);
-	const auto t_list = TypeName::LIST(t);
-	const auto u_list = TypeName::LIST(u);
+	const auto t = TypePattern::VARIABLE("T");
+	const auto u = TypePattern::VARIABLE("U");
+	const auto t_decimal = TypePattern::VARIABLE("TD");
+	const auto u_decimal = TypePattern::VARIABLE("UD");
+	const auto t_struct = TypePattern::VARIABLE("TS");
+	const TypePattern any(LogicalType::ANY);
+	const auto t_list = TypePattern::LIST(t);
+	const auto u_list = TypePattern::LIST(u);
 	// types of value variables, and types that declare the values
-	const TypeName geometry(LogicalType::GEOMETRY());
-	const TypeName geometry_c(Identifier("GEOMETRY"), {TypeName::VARIABLE("C")});
-	const auto decimal_ws = TypeName::DECIMAL(TypeName::VARIABLE("W"), TypeName::VARIABLE("S"));
-	const TypeName decimal_18_3(LogicalType::DECIMAL(18, 3));
-	const auto decimal_w0 = TypeName::DECIMAL(TypeName::VARIABLE("W"), Literal::Integer(0));
-	const auto float_n = TypeName::ARRAY(LogicalType::FLOAT, TypeName::VARIABLE("N"));
-	const auto float_3 = TypeName::ARRAY(LogicalType::FLOAT, 3);
-	const auto t_n = TypeName::ARRAY(t, TypeName::VARIABLE("N"));
-	const auto t_3 = TypeName::ARRAY(t, 3);
-	const auto struct_a = TypeName::STRUCT({{"a", LogicalType::INTEGER}});
-	const auto integer_list = TypeName::LIST(LogicalType::INTEGER);
+	const TypePattern geometry(LogicalType::GEOMETRY());
+	const TypePattern geometry_c(Identifier("GEOMETRY"), {TypePattern::VARIABLE("C")});
+	const auto decimal_ws = TypePattern::DECIMAL(TypePattern::VARIABLE("W"), TypePattern::VARIABLE("S"));
+	const TypePattern decimal_18_3(LogicalType::DECIMAL(18, 3));
+	const auto decimal_w0 = TypePattern::DECIMAL(TypePattern::VARIABLE("W"), Literal::Integer(0));
+	const auto float_n = TypePattern::ARRAY(LogicalType::FLOAT, TypePattern::VARIABLE("N"));
+	const auto float_3 = TypePattern::ARRAY(LogicalType::FLOAT, 3);
+	const auto t_n = TypePattern::ARRAY(t, TypePattern::VARIABLE("N"));
+	const auto t_3 = TypePattern::ARRAY(t, 3);
+	const auto struct_a = TypePattern::STRUCT({{"a", LogicalType::INTEGER}});
+	const auto integer_list = TypePattern::LIST(LogicalType::INTEGER);
 
 	con.context->RunFunctionInTransaction([&]() {
 		// the arguments of the calls
@@ -754,16 +755,16 @@ static FunctionRank MakeRank(idx_t unconstrained_arguments, idx_t cast_cost, idx
 TEST_CASE("A call matches an overload at the rank the rules count", "[api][function_binding]") {
 	DuckDB db(nullptr);
 	Connection con(db);
-	const auto t = TypeName::VARIABLE("T");
-	const auto t_struct = TypeName::VARIABLE("TS");
-	const auto t_list = TypeName::LIST(t);
-	const TypeName geometry_c(Identifier("GEOMETRY"), {TypeName::VARIABLE("C")});
-	const auto decimal_ws = TypeName::DECIMAL(TypeName::VARIABLE("W"), TypeName::VARIABLE("S"));
-	const auto decimal_w0 = TypeName::DECIMAL(TypeName::VARIABLE("W"), Literal::Integer(0));
-	const TypeName decimal_18_3(LogicalType::DECIMAL(18, 3));
-	const auto float_n = TypeName::ARRAY(LogicalType::FLOAT, TypeName::VARIABLE("N"));
-	const auto t_3 = TypeName::ARRAY(t, 3);
-	const auto map_varchar_t = TypeName::MAP(LogicalType::VARCHAR, t);
+	const auto t = TypePattern::VARIABLE("T");
+	const auto t_struct = TypePattern::VARIABLE("TS");
+	const auto t_list = TypePattern::LIST(t);
+	const TypePattern geometry_c(Identifier("GEOMETRY"), {TypePattern::VARIABLE("C")});
+	const auto decimal_ws = TypePattern::DECIMAL(TypePattern::VARIABLE("W"), TypePattern::VARIABLE("S"));
+	const auto decimal_w0 = TypePattern::DECIMAL(TypePattern::VARIABLE("W"), Literal::Integer(0));
+	const TypePattern decimal_18_3(LogicalType::DECIMAL(18, 3));
+	const auto float_n = TypePattern::ARRAY(LogicalType::FLOAT, TypePattern::VARIABLE("N"));
+	const auto t_3 = TypePattern::ARRAY(t, 3);
+	const auto map_varchar_t = TypePattern::MAP(LogicalType::VARCHAR, t);
 
 	// every(*args T): a parameter is counted for every argument it receives
 	FunctionSignature variadic;
@@ -889,21 +890,21 @@ TEST_CASE("A call matches an overload at the rank the rules count", "[api][funct
 TEST_CASE("The rules of the rank decide between overloads in their order", "[api][function_binding]") {
 	DuckDB db(nullptr);
 	Connection con(db);
-	const auto t = TypeName::VARIABLE("T");
-	const auto u = TypeName::VARIABLE("U");
-	const auto t_decimal = TypeName::VARIABLE("TD");
-	const auto t_struct = TypeName::VARIABLE("TS");
-	const TypeName any(LogicalType::ANY);
-	const auto t_list = TypeName::LIST(t);
-	const auto float_n = TypeName::ARRAY(LogicalType::FLOAT, TypeName::VARIABLE("N"));
-	const auto float_3 = TypeName::ARRAY(LogicalType::FLOAT, 3);
-	const auto t_n = TypeName::ARRAY(t, TypeName::VARIABLE("N"));
-	const auto t_3 = TypeName::ARRAY(t, 3);
-	const auto struct_a = TypeName::STRUCT({{"a", LogicalType::INTEGER}});
-	const auto map_varchar_t = TypeName::MAP(LogicalType::VARCHAR, t);
-	const auto map_u_t = TypeName::MAP(u, t);
-	const TypeName geometry_c(Identifier("GEOMETRY"), {TypeName::VARIABLE("C")});
-	const TypeName geography_c(Identifier("GEOGRAPHY"), {TypeName::VARIABLE("C")});
+	const auto t = TypePattern::VARIABLE("T");
+	const auto u = TypePattern::VARIABLE("U");
+	const auto t_decimal = TypePattern::VARIABLE("TD");
+	const auto t_struct = TypePattern::VARIABLE("TS");
+	const TypePattern any(LogicalType::ANY);
+	const auto t_list = TypePattern::LIST(t);
+	const auto float_n = TypePattern::ARRAY(LogicalType::FLOAT, TypePattern::VARIABLE("N"));
+	const auto float_3 = TypePattern::ARRAY(LogicalType::FLOAT, 3);
+	const auto t_n = TypePattern::ARRAY(t, TypePattern::VARIABLE("N"));
+	const auto t_3 = TypePattern::ARRAY(t, 3);
+	const auto struct_a = TypePattern::STRUCT({{"a", LogicalType::INTEGER}});
+	const auto map_varchar_t = TypePattern::MAP(LogicalType::VARCHAR, t);
+	const auto map_u_t = TypePattern::MAP(u, t);
+	const TypePattern geometry_c(Identifier("GEOMETRY"), {TypePattern::VARIABLE("C")});
+	const TypePattern geography_c(Identifier("GEOGRAPHY"), {TypePattern::VARIABLE("C")});
 
 	con.context->RunFunctionInTransaction([&]() {
 		const LogicalType integer = LogicalType::INTEGER;
@@ -972,7 +973,7 @@ TEST_CASE("A cast that only old_implicit_casting allows ranks behind every other
 	DuckDB db(nullptr);
 	Connection con(db);
 	REQUIRE_NO_FAIL(con.Query("SET old_implicit_casting = true"));
-	const auto t = TypeName::VARIABLE("T");
+	const auto t = TypePattern::VARIABLE("T");
 
 	con.context->RunFunctionInTransaction([&]() {
 		const LogicalType integer = LogicalType::INTEGER;
@@ -986,8 +987,8 @@ TEST_CASE("A cast that only old_implicit_casting allows ranks behind every other
 		// rule 1 before rule 2: T over VARCHAR, in either order
 		for (idx_t reversed = 0; reversed < 2; reversed++) {
 			ScalarFunctionSet set("f");
-			const TypeName first = reversed ? t : TypeName(LogicalType::VARCHAR);
-			const TypeName second = reversed ? TypeName(LogicalType::VARCHAR) : t;
+			const TypePattern first = reversed ? t : TypePattern(LogicalType::VARCHAR);
+			const TypePattern second = reversed ? TypePattern(LogicalType::VARCHAR) : t;
 			set.AddFunction(ScalarFunction("f", GetSelectionSignature({first}), NoopExec));
 			set.AddFunction(ScalarFunction("f", GetSelectionSignature({second}), NoopExec));
 			selection = FunctionBinder::SelectFunction(*con.context, set, {integer});
@@ -1001,21 +1002,22 @@ TEST_CASE("A cast that only old_implicit_casting allows ranks behind every other
 TEST_CASE("An argument that is not an instance of the type of its parameter is deferred", "[api][function_binding]") {
 	DuckDB db(nullptr);
 	Connection con(db);
-	const auto t = TypeName::VARIABLE("T");
+	const auto t = TypePattern::VARIABLE("T");
 	const auto variant = LogicalType::VARIANT();
 	const auto integers = LogicalType::LIST(LogicalType::INTEGER);
 	const LogicalType string_literal(LogicalTypeId::STRING_LITERAL);
-	const auto t_decimal = TypeName::VARIABLE("TD");
+	const auto t_decimal = TypePattern::VARIABLE("TD");
 	const auto decimal = LogicalType::DECIMAL(5, 2);
 	// has(list T[], element T), single(list T[]), wrapped(list U[], element INTEGER)
-	auto has = make_shared_ptr<ScalarFunction>("has", GetSelectionSignature({TypeName::LIST(t), t}), NoopExec);
+	auto has = make_shared_ptr<ScalarFunction>("has", GetSelectionSignature({TypePattern::LIST(t), t}), NoopExec);
 	ScalarFunctionSet has_set("has");
 	has_set.AddFunction(*has);
 	ScalarFunctionSet single_set("single");
-	single_set.AddFunction(ScalarFunction("single", GetSelectionSignature({TypeName::LIST(t)}), NoopExec));
+	single_set.AddFunction(ScalarFunction("single", GetSelectionSignature({TypePattern::LIST(t)}), NoopExec));
 	ScalarFunctionSet wrapped_set("wrapped");
 	wrapped_set.AddFunction(ScalarFunction(
-	    "wrapped", GetSelectionSignature({TypeName::LIST(TypeName::VARIABLE("U")), LogicalType::INTEGER}), NoopExec));
+	    "wrapped", GetSelectionSignature({TypePattern::LIST(TypePattern::VARIABLE("U")), LogicalType::INTEGER}),
+	    NoopExec));
 	// plus(a T IS DECIMAL, b T IS DECIMAL), plus(a DOUBLE, b DOUBLE)
 	ScalarFunctionSet plus_set("plus");
 	plus_set.AddFunction(ScalarFunction("plus", GetSelectionSignature({t_decimal, t_decimal}), NoopExec));
@@ -1075,29 +1077,29 @@ TEST_CASE("A type of another kind than the type of its parameter says nothing ab
           "[api][function_binding]") {
 	DuckDB db(nullptr);
 	Connection con(db);
-	const auto t = TypeName::VARIABLE("T");
-	const auto u = TypeName::VARIABLE("U");
+	const auto t = TypePattern::VARIABLE("T");
+	const auto u = TypePattern::VARIABLE("U");
 	const auto int_varchar_map = LogicalType::MAP(LogicalType::INTEGER, LogicalType::VARCHAR);
 	const auto int_int_map = LogicalType::MAP(LogicalType::INTEGER, LogicalType::INTEGER);
 	const auto integers = LogicalType::LIST(LogicalType::INTEGER);
 	const auto doubles = LogicalType::LIST(LogicalType::DOUBLE);
 	const auto floats_3 = LogicalType::ARRAY(LogicalType::FLOAT, 3);
 	const auto entry = LogicalType::STRUCT({{"a", LogicalType::INTEGER}, {"b", LogicalType::VARCHAR}});
-	const TypeName t_array(Identifier("ARRAY"), {t, TypeName(Identifier("N"))});
+	const TypePattern t_array(Identifier("ARRAY"), {t, TypePattern(Identifier("N"))});
 	// has(list T[], element T), single(list T[])
-	auto has = make_shared_ptr<ScalarFunction>("has", GetSelectionSignature({TypeName::LIST(t), t}), NoopExec);
+	auto has = make_shared_ptr<ScalarFunction>("has", GetSelectionSignature({TypePattern::LIST(t), t}), NoopExec);
 	ScalarFunctionSet has_set("has");
 	has_set.AddFunction(*has);
 	ScalarFunctionSet single_set("single");
-	single_set.AddFunction(ScalarFunction("single", GetSelectionSignature({TypeName::LIST(t)}), NoopExec));
+	single_set.AddFunction(ScalarFunction("single", GetSelectionSignature({TypePattern::LIST(t)}), NoopExec));
 	// dot(a T[N], b T[N]), keys(m MAP(T, U)), entries(l TUPLE(T, U)[])
 	ScalarFunctionSet dot_set("dot");
 	dot_set.AddFunction(ScalarFunction("dot", GetSelectionSignature({t_array, t_array}), NoopExec));
 	ScalarFunctionSet keys_set("keys");
-	keys_set.AddFunction(ScalarFunction("keys", GetSelectionSignature({TypeName::MAP(t, u)}), NoopExec));
+	keys_set.AddFunction(ScalarFunction("keys", GetSelectionSignature({TypePattern::MAP(t, u)}), NoopExec));
 	ScalarFunctionSet entries_set("entries");
 	entries_set.AddFunction(ScalarFunction(
-	    "entries", GetSelectionSignature({TypeName::LIST(TypeName(Identifier("TUPLE"), {t, u}))}), NoopExec));
+	    "entries", GetSelectionSignature({TypePattern::LIST(TypePattern(Identifier("TUPLE"), {t, u}))}), NoopExec));
 
 	con.context->RunFunctionInTransaction([&]() {
 		// a map is not a list of its keys: it is the argument that cannot be passed, the variable has no conflict
@@ -1150,8 +1152,8 @@ TEST_CASE("A value variable in the place of a type matches no call", "[api][func
 	set.AddFunction(ScalarFunction("misplaced",
 	                               FunctionSignature()
 	                                   .AddVariable("N", TypeVariable::Kind::INTEGER)
-	                                   .AddParameter("list", TypeName::LIST(TypeName::VARIABLE("N")))
-	                                   .AddParameter("n", TypeName::VARIABLE("N"))
+	                                   .AddParameter("list", TypePattern::LIST(TypePattern::VARIABLE("N")))
+	                                   .AddParameter("n", TypePattern::VARIABLE("N"))
 	                                   .SetReturnType(LogicalType::INTEGER),
 	                               NoopExec));
 	const auto integers = LogicalType::LIST(LogicalType::INTEGER);
@@ -1171,18 +1173,19 @@ TEST_CASE("A value variable in the place of a type matches no call", "[api][func
 TEST_CASE("An unresolved parameter takes the type the other arguments determine", "[api][function_binding]") {
 	DuckDB db(nullptr);
 	Connection con(db);
-	const auto t = TypeName::VARIABLE("T");
+	const auto t = TypePattern::VARIABLE("T");
 	const auto unknown = LogicalType(LogicalType::UNKNOWN);
 	const auto integers = LogicalType::LIST(LogicalType::INTEGER);
 	const auto floats_3 = LogicalType::ARRAY(LogicalType::FLOAT, 3);
-	const TypeName float_array(Identifier("ARRAY"), {TypeName(LogicalType::FLOAT), TypeName(Identifier("N"))});
+	const TypePattern float_array(Identifier("ARRAY"), {TypePattern(LogicalType::FLOAT), TypePattern(Identifier("N"))});
 	// values<T>(*args T) -> T[]
 	ScalarFunctionSet values("values");
 	values.AddFunction(ScalarFunction(
-	    "values", FunctionSignature().AddVariable("T").AddArgs("args", t).SetReturnType(TypeName::LIST(t)), NoopExec));
+	    "values", FunctionSignature().AddVariable("T").AddArgs("args", t).SetReturnType(TypePattern::LIST(t)),
+	    NoopExec));
 	// has(list T[], element T), distance(a FLOAT[N], b FLOAT[N]), plus(a INTEGER, b INTEGER)
 	ScalarFunctionSet has("has");
-	has.AddFunction(ScalarFunction("has", GetSelectionSignature({TypeName::LIST(t), t}), NoopExec));
+	has.AddFunction(ScalarFunction("has", GetSelectionSignature({TypePattern::LIST(t), t}), NoopExec));
 	ScalarFunctionSet distance("distance");
 	distance.AddFunction(ScalarFunction("distance", GetSelectionSignature({float_array, float_array}), NoopExec));
 	ScalarFunctionSet plus("plus");
@@ -1218,7 +1221,7 @@ TEST_CASE("A NULL and an unresolved parameter take the type the other arguments 
           "[api][function_binding]") {
 	DuckDB db(nullptr);
 	Connection con(db);
-	const auto t = TypeName::VARIABLE("T");
+	const auto t = TypePattern::VARIABLE("T");
 	const LogicalType null = LogicalType::SQLNULL;
 	const auto unknown = LogicalType(LogicalType::UNKNOWN);
 	const auto one = LogicalType::INTEGER_LITERAL(Value::INTEGER(1));
@@ -1228,10 +1231,11 @@ TEST_CASE("A NULL and an unresolved parameter take the type the other arguments 
 	// values<T>(*args T) -> T[]
 	ScalarFunctionSet values("values");
 	values.AddFunction(ScalarFunction(
-	    "values", FunctionSignature().AddVariable("T").AddArgs("args", t).SetReturnType(TypeName::LIST(t)), NoopExec));
+	    "values", FunctionSignature().AddVariable("T").AddArgs("args", t).SetReturnType(TypePattern::LIST(t)),
+	    NoopExec));
 	// both(a TD, b TD): a variable that only stands for a DECIMAL
 	ScalarFunctionSet both("both");
-	const auto t_decimal = TypeName::VARIABLE("TD");
+	const auto t_decimal = TypePattern::VARIABLE("TD");
 	both.AddFunction(ScalarFunction("both", GetSelectionSignature({t_decimal, t_decimal}), NoopExec));
 
 	con.context->RunFunctionInTransaction([&]() {
@@ -1288,13 +1292,13 @@ TEST_CASE("A constrained variable only stands for a type of its kind", "[api][fu
 	const LogicalType a_tuple = LogicalType::TUPLE(vector<LogicalType> {LogicalType::INTEGER});
 	// both(a TD, b TD): a variable that only stands for a DECIMAL, record(a TS): one that only stands for a struct
 	ScalarFunctionSet both("both");
-	const auto t_decimal = TypeName::VARIABLE("TD");
+	const auto t_decimal = TypePattern::VARIABLE("TD");
 	both.AddFunction(ScalarFunction("both", GetSelectionSignature({t_decimal, t_decimal}), NoopExec));
 	ScalarFunctionSet record("record");
-	record.AddFunction(ScalarFunction("record", GetSelectionSignature({TypeName::VARIABLE("TS")}), NoopExec));
+	record.AddFunction(ScalarFunction("record", GetSelectionSignature({TypePattern::VARIABLE("TS")}), NoopExec));
 	// width(a DECIMAL(W, S)): a type of the kind that is declared with its arguments
 	ScalarFunctionSet width("width");
-	const auto decimal_ws = TypeName::DECIMAL(TypeName::VARIABLE("W"), TypeName::VARIABLE("S"));
+	const auto decimal_ws = TypePattern::DECIMAL(TypePattern::VARIABLE("W"), TypePattern::VARIABLE("S"));
 	width.AddFunction(ScalarFunction("width", GetSelectionSignature({decimal_ws}), NoopExec));
 
 	con.context->RunFunctionInTransaction([&]() {
@@ -1335,25 +1339,27 @@ TEST_CASE("A variable that only an unresolved parameter says leaves the call unr
 	DuckDB db(nullptr);
 	Connection con(db);
 	const string unresolved_message = "Parameter types could not be resolved";
-	const auto t = TypeName::VARIABLE("T");
+	const auto t = TypePattern::VARIABLE("T");
 	const auto unknown = LogicalType(LogicalType::UNKNOWN);
 	const LogicalType string_literal(LogicalTypeId::STRING_LITERAL);
-	const TypeName float_array(Identifier("ARRAY"), {TypeName(LogicalType::FLOAT), TypeName(Identifier("N"))});
+	const TypePattern float_array(Identifier("ARRAY"), {TypePattern(LogicalType::FLOAT), TypePattern(Identifier("N"))});
 	// values<T>(*args T) -> T[], zeros<N: INTEGER>(n N) -> DOUBLE[N]
 	ScalarFunctionSet values("values");
 	values.AddFunction(ScalarFunction(
-	    "values", FunctionSignature().AddVariable("T").AddArgs("args", t).SetReturnType(TypeName::LIST(t)), NoopExec));
-	ScalarFunctionSet zeros("zeros");
-	zeros.AddFunction(ScalarFunction(
-	    "zeros",
-	    FunctionSignature()
-	        .AddVariable("N", TypeVariable::Kind::INTEGER)
-	        .AddParameter("n", TypeName(Identifier("N")))
-	        .SetReturnType(TypeName(Identifier("ARRAY"), {TypeName(LogicalType::DOUBLE), TypeName(Identifier("N"))})),
+	    "values", FunctionSignature().AddVariable("T").AddArgs("args", t).SetReturnType(TypePattern::LIST(t)),
 	    NoopExec));
+	ScalarFunctionSet zeros("zeros");
+	zeros.AddFunction(
+	    ScalarFunction("zeros",
+	                   FunctionSignature()
+	                       .AddVariable("N", TypeVariable::Kind::INTEGER)
+	                       .AddParameter("n", TypePattern(Identifier("N")))
+	                       .SetReturnType(TypePattern(
+	                           Identifier("ARRAY"), {TypePattern(LogicalType::DOUBLE), TypePattern(Identifier("N"))})),
+	                   NoopExec));
 	// has(list T[], element T), distance(a FLOAT[N], b FLOAT[N])
 	ScalarFunctionSet has("has");
-	has.AddFunction(ScalarFunction("has", GetSelectionSignature({TypeName::LIST(t), t}), NoopExec));
+	has.AddFunction(ScalarFunction("has", GetSelectionSignature({TypePattern::LIST(t), t}), NoopExec));
 	ScalarFunctionSet distance("distance");
 	distance.AddFunction(ScalarFunction("distance", GetSelectionSignature({float_array, float_array}), NoopExec));
 	// pick(x INTEGER) -> INTEGER, pick(x T) -> T
@@ -1366,14 +1372,14 @@ TEST_CASE("A variable that only an unresolved parameter says leaves the call unr
 	// wrapped(list U[], element T)
 	ScalarFunctionSet wrapped("wrapped");
 	wrapped.AddFunction(
-	    ScalarFunction("wrapped", GetSelectionSignature({TypeName::LIST(TypeName::VARIABLE("U")), t}), NoopExec));
+	    ScalarFunction("wrapped", GetSelectionSignature({TypePattern::LIST(TypePattern::VARIABLE("U")), t}), NoopExec));
 	// same(a T, b T), one(a T), compare(a T, b U)
 	ScalarFunctionSet same("same");
 	same.AddFunction(ScalarFunction("same", GetSelectionSignature({t, t}), NoopExec));
 	ScalarFunctionSet one("one");
 	one.AddFunction(ScalarFunction("one", GetSelectionSignature({t}), NoopExec));
 	ScalarFunctionSet compare("compare");
-	compare.AddFunction(ScalarFunction("compare", GetSelectionSignature({t, TypeName::VARIABLE("U")}), NoopExec));
+	compare.AddFunction(ScalarFunction("compare", GetSelectionSignature({t, TypePattern::VARIABLE("U")}), NoopExec));
 	// any(a ANY), sized<N: INTEGER>(n N)
 	ScalarFunctionSet any("any");
 	any.AddFunction(ScalarFunction("any", GetSelectionSignature({LogicalType::ANY}), NoopExec));
@@ -1381,7 +1387,7 @@ TEST_CASE("A variable that only an unresolved parameter says leaves the call unr
 	sized.AddFunction(ScalarFunction("sized",
 	                                 FunctionSignature()
 	                                     .AddVariable("N", TypeVariable::Kind::INTEGER)
-	                                     .AddParameter("n", TypeName(Identifier("N")))
+	                                     .AddParameter("n", TypePattern(Identifier("N")))
 	                                     .SetReturnType(LogicalType::INTEGER),
 	                                 NoopExec));
 	// late(a INTEGER, b T) -> T
@@ -1472,7 +1478,7 @@ TEST_CASE("A NULL that leaves a value variable unknown is passed as it is", "[ap
 	DuckDB db(nullptr);
 	Connection con(db);
 	const LogicalType string_literal(LogicalTypeId::STRING_LITERAL);
-	const TypeName float_array(Identifier("ARRAY"), {TypeName(LogicalType::FLOAT), TypeName(Identifier("N"))});
+	const TypePattern float_array(Identifier("ARRAY"), {TypePattern(LogicalType::FLOAT), TypePattern(Identifier("N"))});
 	// distance(a FLOAT[N], b FLOAT[N])
 	ScalarFunctionSet distance("distance");
 	distance.AddFunction(ScalarFunction("distance", GetSelectionSignature({float_array, float_array}), NoopExec));
@@ -1518,8 +1524,8 @@ TEST_CASE("A NULL and an unresolved parameter take the value the other arguments
 	const LogicalType null_type(LogicalType::SQLNULL);
 	const auto float_array_3 = LogicalType::ARRAY(LogicalType::FLOAT, 3);
 	const auto float_array_4 = LogicalType::ARRAY(LogicalType::FLOAT, 4);
-	const TypeName float_array(Identifier("ARRAY"), {TypeName(LogicalType::FLOAT), TypeName(Identifier("N"))});
-	const TypeName geometry(Identifier("GEOMETRY"), {TypeName(Identifier("C"))});
+	const TypePattern float_array(Identifier("ARRAY"), {TypePattern(LogicalType::FLOAT), TypePattern(Identifier("N"))});
+	const TypePattern geometry(Identifier("GEOMETRY"), {TypePattern(Identifier("C"))});
 	// three(a FLOAT[N], b FLOAT[N], c FLOAT[N]), located(a GEOMETRY(C))
 	ScalarFunctionSet three("three");
 	three.AddFunction(
@@ -1531,17 +1537,18 @@ TEST_CASE("A NULL and an unresolved parameter take the value the other arguments
 	sized.AddFunction(ScalarFunction("sized",
 	                                 FunctionSignature()
 	                                     .AddVariable("N", TypeVariable::Kind::INTEGER)
-	                                     .AddParameter("n", TypeName(Identifier("N")))
+	                                     .AddParameter("n", TypePattern(Identifier("N")))
 	                                     .SetReturnType(LogicalType::INTEGER),
 	                                 NoopExec));
 	ScalarFunctionSet zeros("zeros");
-	zeros.AddFunction(ScalarFunction(
-	    "zeros",
-	    FunctionSignature()
-	        .AddVariable("N", TypeVariable::Kind::INTEGER)
-	        .AddParameter("n", TypeName(Identifier("N")))
-	        .SetReturnType(TypeName(Identifier("ARRAY"), {TypeName(LogicalType::DOUBLE), TypeName(Identifier("N"))})),
-	    NoopExec));
+	zeros.AddFunction(
+	    ScalarFunction("zeros",
+	                   FunctionSignature()
+	                       .AddVariable("N", TypeVariable::Kind::INTEGER)
+	                       .AddParameter("n", TypePattern(Identifier("N")))
+	                       .SetReturnType(TypePattern(
+	                           Identifier("ARRAY"), {TypePattern(LogicalType::DOUBLE), TypePattern(Identifier("N"))})),
+	                   NoopExec));
 
 	con.context->RunFunctionInTransaction([&]() {
 		// only NULLs say the variable: it is a NULL of its values
@@ -1762,12 +1769,13 @@ TEST_CASE("An argument that is cast explicitly to a type of a variable has to sa
 	DuckDB db(nullptr);
 	Connection con(db);
 	// wrap<T>(list T[]) -> INTEGER
-	auto function = make_shared_ptr<ScalarFunction>("wrap",
-	                                                FunctionSignature()
-	                                                    .AddVariable("T")
-	                                                    .AddParameter("list", TypeName::LIST(TypeName::VARIABLE("T")))
-	                                                    .SetReturnType(LogicalType::INTEGER),
-	                                                NoopExec);
+	auto function =
+	    make_shared_ptr<ScalarFunction>("wrap",
+	                                    FunctionSignature()
+	                                        .AddVariable("T")
+	                                        .AddParameter("list", TypePattern::LIST(TypePattern::VARIABLE("T")))
+	                                        .SetReturnType(LogicalType::INTEGER),
+	                                    NoopExec);
 	ScalarFunctionSet set("wrap");
 	set.AddFunction(*function);
 	const auto integer_literal = LogicalType::INTEGER_LITERAL(Value::INTEGER(1));
@@ -1804,7 +1812,7 @@ TEST_CASE("An argument that is cast explicitly to a type of a variable has to sa
 TEST_CASE("Every variable of an overload is resolved by its arguments", "[api][function_binding]") {
 	DuckDB db(nullptr);
 	Connection con(db);
-	const auto t = TypeName::VARIABLE("T");
+	const auto t = TypePattern::VARIABLE("T");
 	// count<T>(*args T) -> INTEGER, sized<N>(*args FLOAT[N]) -> INTEGER,
 	// pair<T, U>(list T[], map MAP(VARCHAR, U)) -> INTEGER
 	ScalarFunctionSet count("count");
@@ -1812,18 +1820,19 @@ TEST_CASE("Every variable of an overload is resolved by its arguments", "[api][f
 	    "count", FunctionSignature().AddVariable("T").AddArgs("args", t).SetReturnType(LogicalType::INTEGER),
 	    NoopExec));
 	ScalarFunctionSet sized("sized");
-	sized.AddFunction(ScalarFunction(
-	    "sized",
-	    FunctionSignature()
-	        .AddVariable("N", TypeVariable::Kind::INTEGER)
-	        .AddArgs("args", TypeName::ARRAY(LogicalType::FLOAT, TypeName::VARIABLE("N")))
-	        .SetReturnType(LogicalType::INTEGER),
-	    NoopExec));
+	sized.AddFunction(
+	    ScalarFunction("sized",
+	                   FunctionSignature()
+	                       .AddVariable("N", TypeVariable::Kind::INTEGER)
+	                       .AddArgs("args", TypePattern::ARRAY(LogicalType::FLOAT, TypePattern::VARIABLE("N")))
+	                       .SetReturnType(LogicalType::INTEGER),
+	                   NoopExec));
 	ScalarFunctionSet pair("pair");
-	pair.AddFunction(ScalarFunction(
-	    "pair",
-	    GetSelectionSignature({TypeName::LIST(t), TypeName::MAP(LogicalType::VARCHAR, TypeName::VARIABLE("U"))}),
-	    NoopExec));
+	pair.AddFunction(
+	    ScalarFunction("pair",
+	                   GetSelectionSignature(
+	                       {TypePattern::LIST(t), TypePattern::MAP(LogicalType::VARCHAR, TypePattern::VARIABLE("U"))}),
+	                   NoopExec));
 	const auto integers = LogicalType::LIST(LogicalType::INTEGER);
 	const auto a_map = LogicalType::MAP(LogicalType::VARCHAR, LogicalType::DATE);
 	const LogicalType string_literal(LogicalTypeId::STRING_LITERAL);
@@ -1876,18 +1885,18 @@ TEST_CASE("An argument that fits its parameter is passed as it is where the type
 	// crs<C: STRING>(geom GEOMETRY(C)), fields(s STRUCT(**KV)), scaled<W, S>(x DECIMAL(W, S))
 	ScalarFunctionSet crs("crs");
 	crs.AddFunction(ScalarFunction(
-	    "crs", GetSelectionSignature({TypeName(Identifier("GEOMETRY"), {TypeName::VARIABLE("C")})}), NoopExec));
+	    "crs", GetSelectionSignature({TypePattern(Identifier("GEOMETRY"), {TypePattern::VARIABLE("C")})}), NoopExec));
 	ScalarFunctionSet fields("fields");
 	fields.AddFunction(
 	    ScalarFunction("fields",
 	                   FunctionSignature()
 	                       .AddNamedPack("KV")
-	                       .AddParameter("s", TypeName(Identifier("STRUCT"), {TypeName::NAMED_PACK("KV")}))
+	                       .AddParameter("s", TypePattern(Identifier("STRUCT"), {TypePattern::NAMED_PACK("KV")}))
 	                       .SetReturnType(LogicalType::INTEGER),
 	                   NoopExec));
 	ScalarFunctionSet scaled("scaled");
 	scaled.AddFunction(ScalarFunction(
-	    "scaled", GetSelectionSignature({TypeName::DECIMAL(TypeName::VARIABLE("W"), TypeName::VARIABLE("S"))}),
+	    "scaled", GetSelectionSignature({TypePattern::DECIMAL(TypePattern::VARIABLE("W"), TypePattern::VARIABLE("S"))}),
 	    NoopExec));
 	// a coordinate system that is not identified, a member without a name, a width the session does not allow
 	const auto unknown_crs = LogicalType::GEOMETRY("FOO");
@@ -1945,10 +1954,10 @@ TEST_CASE("ANY is the whole type of a parameter, which takes the type of its arg
 
 	// within a type it would have to be a variable: a signature says so with one
 	REQUIRE_NOTHROW(FunctionSignature().AddParameter("a", LogicalType::ANY).Verify());
-	REQUIRE_THROWS_WITH(FunctionSignature().AddParameter("a", TypeName::LIST(LogicalType::ANY)).Verify(),
+	REQUIRE_THROWS_WITH(FunctionSignature().AddParameter("a", TypePattern::LIST(LogicalType::ANY)).Verify(),
 	                    Catch::Contains("uses ANY as a part of its type"));
 	REQUIRE_THROWS_WITH(
-	    FunctionSignature().AddParameter("a", TypeName::MAP(LogicalType::VARCHAR, LogicalType::ANY)).Verify(),
+	    FunctionSignature().AddParameter("a", TypePattern::MAP(LogicalType::VARCHAR, LogicalType::ANY)).Verify(),
 	    Catch::Contains("uses ANY as a part of its type"));
 }
 
@@ -2022,10 +2031,10 @@ TEST_CASE("A return type callback resolves the type from the arguments of the bo
 }
 
 TEST_CASE("A signature declares packs, which print with their stars", "[api][function_binding]") {
-	const auto t = TypeName::PACK("T");
-	const auto kv = TypeName::NAMED_PACK("KV");
-	const auto tuple = TypeName::TUPLE({t});
-	const TypeName structure(Identifier("STRUCT"), {kv});
+	const auto t = TypePattern::PACK("T");
+	const auto kv = TypePattern::NAMED_PACK("KV");
+	const auto tuple = TypePattern::TUPLE({t});
+	const TypePattern structure(Identifier("STRUCT"), {kv});
 
 	auto declared = FunctionSignature().AddPack("T").AddNamedPack("KV").AddVariable("U");
 	REQUIRE(declared.GetVariables().size() == 3);
@@ -2046,7 +2055,7 @@ TEST_CASE("A signature declares packs, which print with their stars", "[api][fun
 	                                   .AddPack("T")
 	                                   .AddVariable("U")
 	                                   .AddParameter("struct", tuple)
-	                                   .AddParameter("entry", TypeName::VARIABLE("U"))
+	                                   .AddParameter("entry", TypePattern::VARIABLE("U"))
 	                                   .SetReturnType(LogicalType::BOOLEAN),
 	                               NoopExec);
 	REQUIRE_NOTHROW(struct_contains.GetSignature().Verify());
@@ -2077,30 +2086,32 @@ TEST_CASE("A signature declares packs, which print with their stars", "[api][fun
 	REQUIRE(struct_pack.ToString() == "struct_pack(**kwargs **KV) -> STRUCT(**KV)");
 
 	// "*args T" with a single variable is every argument as a T, and prints as before
-	const auto single_t = TypeName::VARIABLE("T");
+	const auto single_t = TypePattern::VARIABLE("T");
 	ScalarFunction items(
-	    "items", FunctionSignature().AddVariable("T").AddArgs("args", single_t).SetReturnType(TypeName::LIST(single_t)),
+	    "items",
+	    FunctionSignature().AddVariable("T").AddArgs("args", single_t).SetReturnType(TypePattern::LIST(single_t)),
 	    NoopExec);
 	REQUIRE_NOTHROW(items.GetSignature().Verify());
 	REQUIRE(items.ToString() == "items(*args T) -> T[]");
 
 	// a pack below another type, and as the argument of a type that is not built in, which is not checked
-	REQUIRE_NOTHROW(FunctionSignature().AddPack("T").AddParameter("x", TypeName::LIST(tuple)).Verify());
-	REQUIRE_NOTHROW(FunctionSignature().AddPack("T").AddParameter("x", TypeName(Identifier("my_type"), {t})).Verify());
+	REQUIRE_NOTHROW(FunctionSignature().AddPack("T").AddParameter("x", TypePattern::LIST(tuple)).Verify());
 	REQUIRE_NOTHROW(
-	    FunctionSignature().AddNamedPack("KV").AddParameter("x", TypeName(Identifier("UNION"), {kv})).Verify());
+	    FunctionSignature().AddPack("T").AddParameter("x", TypePattern(Identifier("my_type"), {t})).Verify());
+	REQUIRE_NOTHROW(
+	    FunctionSignature().AddNamedPack("KV").AddParameter("x", TypePattern(Identifier("UNION"), {kv})).Verify());
 
 	// TUPLE(T) takes one type and TUPLE(*T) any number: the use says which, so they are two type names and two
 	// overloads
-	const auto single_tuple = TypeName::TUPLE({single_t});
-	const auto named_tuple = TypeName::TUPLE({TypeName::NAMED_PACK("T")});
+	const auto single_tuple = TypePattern::TUPLE({single_t});
+	const auto named_tuple = TypePattern::TUPLE({TypePattern::NAMED_PACK("T")});
 	REQUIRE(single_tuple.ToString() == "TUPLE(T)");
 	REQUIRE(single_tuple != tuple);
 	REQUIRE(single_tuple.Hash() != tuple.Hash());
 	REQUIRE(named_tuple != tuple);
 	REQUIRE(named_tuple.Hash() != tuple.Hash());
-	REQUIRE(tuple == TypeName::TUPLE({TypeName::PACK("T")}));
-	REQUIRE(tuple.Hash() == TypeName::TUPLE({TypeName::PACK("T")}).Hash());
+	REQUIRE(tuple == TypePattern::TUPLE({TypePattern::PACK("T")}));
+	REQUIRE(tuple.Hash() == TypePattern::TUPLE({TypePattern::PACK("T")}).Hash());
 	auto single = FunctionSignature().AddVariable("T").AddParameter("x", single_tuple);
 	auto pack = FunctionSignature().AddPack("T").AddParameter("x", tuple);
 	REQUIRE(!single.IsSameOverload(pack));
@@ -2111,10 +2122,10 @@ TEST_CASE("A signature declares packs, which print with their stars", "[api][fun
 }
 
 TEST_CASE("A signature that misuses a pack is rejected", "[api][function_binding]") {
-	const auto t = TypeName::PACK("T");
-	const auto kv = TypeName::NAMED_PACK("KV");
-	const auto tuple = TypeName::TUPLE({t});
-	const TypeName structure(Identifier("STRUCT"), {kv});
+	const auto t = TypePattern::PACK("T");
+	const auto kv = TypePattern::NAMED_PACK("KV");
+	const auto tuple = TypePattern::TUPLE({t});
+	const TypePattern structure(Identifier("STRUCT"), {kv});
 
 	// a pack is a variable of its own: not also a single variable or the other kind of pack, not a built-in type,
 	// and not constrained
@@ -2127,14 +2138,14 @@ TEST_CASE("A signature that misuses a pack is rejected", "[api][function_binding
 	                    Catch::Contains("not a type variable of the signature"));
 
 	// every use is written as the variable is declared: a pack with its stars, a single variable without
-	const auto unstarred = TypeName::VARIABLE("T");
-	const auto unstarred_kv = TypeName::VARIABLE("KV");
-	REQUIRE_THROWS_WITH(FunctionSignature().AddPack("T").AddParameter("x", TypeName::TUPLE({unstarred})).Verify(),
+	const auto unstarred = TypePattern::VARIABLE("T");
+	const auto unstarred_kv = TypePattern::VARIABLE("KV");
+	REQUIRE_THROWS_WITH(FunctionSignature().AddPack("T").AddParameter("x", TypePattern::TUPLE({unstarred})).Verify(),
 	                    Catch::Contains("Pack '*T' is used as 'T': a pack is written with its stars where it is used"));
 	REQUIRE_THROWS_WITH(
 	    FunctionSignature()
 	        .AddNamedPack("KV")
-	        .AddParameter("x", TypeName(Identifier("STRUCT"), {unstarred_kv}))
+	        .AddParameter("x", TypePattern(Identifier("STRUCT"), {unstarred_kv}))
 	        .Verify(),
 	    Catch::Contains("Pack '**KV' is used as 'KV': a pack is written with its stars where it is used"));
 	REQUIRE_THROWS_WITH(FunctionSignature().AddPack("T").AddArgs("args", unstarred).Verify(),
@@ -2145,41 +2156,44 @@ TEST_CASE("A signature that misuses a pack is rejected", "[api][function_binding
 	                    Catch::Contains("Variable 'KV' is not a pack: it is used as 'KV', not as '**KV'"));
 	REQUIRE_THROWS_WITH(FunctionSignature()
 	                        .AddVariable("N", TypeVariable::Kind::INTEGER)
-	                        .AddParameter("x", TypeName::TUPLE({TypeName::PACK("N")}))
+	                        .AddParameter("x", TypePattern::TUPLE({TypePattern::PACK("N")}))
 	                        .Verify(),
 	                    Catch::Contains("Variable 'N: INTEGER' is not a pack: it is used as 'N', not as '*N'"));
 	REQUIRE_THROWS_WITH(FunctionSignature()
 	                        .AddPack("T")
-	                        .AddParameter("x", TypeName(Identifier("STRUCT"), {TypeName::NAMED_PACK("T")}))
+	                        .AddParameter("x", TypePattern(Identifier("STRUCT"), {TypePattern::NAMED_PACK("T")}))
 	                        .Verify(),
 	                    Catch::Contains("Pack '*T' is used as '**T': its types have no labels"));
 	// a named pack is used without its labels in the return type only: a parameter has no labels to say it with
 	REQUIRE_THROWS_WITH(
-	    FunctionSignature().AddNamedPack("KV").AddParameter("x", TypeName::TUPLE({TypeName::PACK("KV")})).Verify(),
+	    FunctionSignature()
+	        .AddNamedPack("KV")
+	        .AddParameter("x", TypePattern::TUPLE({TypePattern::PACK("KV")}))
+	        .Verify(),
 	    Catch::Contains("Pack '**KV' is used as '*KV' by parameter 'x TUPLE(*KV)': a named pack is used without its "
 	                    "labels in the return type only"));
 	REQUIRE_NOTHROW(FunctionSignature()
 	                    .AddNamedPack("KV")
 	                    .AddParameter("x", structure)
-	                    .SetReturnType(TypeName::TUPLE({TypeName::PACK("KV")}))
+	                    .SetReturnType(TypePattern::TUPLE({TypePattern::PACK("KV")}))
 	                    .Verify());
 	REQUIRE_NOTHROW(FunctionSignature()
 	                    .AddNamedPack("KV")
 	                    .AddParameter("x", structure)
-	                    .SetReturnType(TypeName::LIST(TypeName::TUPLE({TypeName::PACK("KV")})))
+	                    .SetReturnType(TypePattern::LIST(TypePattern::TUPLE({TypePattern::PACK("KV")})))
 	                    .Verify());
 	// into a type that takes types by position
 	REQUIRE_THROWS_WITH(FunctionSignature()
 	                        .AddNamedPack("KV")
 	                        .AddParameter("x", structure)
-	                        .SetReturnType(TypeName(Identifier("STRUCT"), {TypeName::PACK("KV")}))
+	                        .SetReturnType(TypePattern(Identifier("STRUCT"), {TypePattern::PACK("KV")}))
 	                        .Verify(),
 	                    Catch::Contains("Type STRUCT does not take the types of a pack '*KV'"));
 	// and a pack without labels stays one
 	REQUIRE_THROWS_WITH(FunctionSignature()
 	                        .AddPack("T")
 	                        .AddParameter("x", tuple)
-	                        .SetReturnType(TypeName(Identifier("STRUCT"), {TypeName::NAMED_PACK("T")}))
+	                        .SetReturnType(TypePattern(Identifier("STRUCT"), {TypePattern::NAMED_PACK("T")}))
 	                        .Verify(),
 	                    Catch::Contains("Pack '*T' is used as '**T': its types have no labels"));
 	// and a starred name is a pack the signature declares
@@ -2187,58 +2201,63 @@ TEST_CASE("A signature that misuses a pack is rejected", "[api][function_binding
 	                    Catch::Contains("'*T' is not a pack the signature declares"));
 	REQUIRE_THROWS_WITH(FunctionSignature().AddParameter("x", LogicalType::INTEGER).SetReturnType(structure).Verify(),
 	                    Catch::Contains("'**KV' is not a pack the signature declares"));
-	REQUIRE_THROWS_WITH(FunctionSignature().AddParameter("x", TypeName::TUPLE({TypeName::PACK("INTEGER")})).Verify(),
-	                    Catch::Contains("'*INTEGER' is not a pack the signature declares"));
+	REQUIRE_THROWS_WITH(
+	    FunctionSignature().AddParameter("x", TypePattern::TUPLE({TypePattern::PACK("INTEGER")})).Verify(),
+	    Catch::Contains("'*INTEGER' is not a pack the signature declares"));
 
 	// an expansion is over one pack, which is expanded once
-	const auto lists = TypeName::EXPAND(TypeName::LIST(TypeName::VARIABLE("T")));
+	const auto lists = TypePattern::EXPAND(TypePattern::LIST(TypePattern::VARIABLE("T")));
 	REQUIRE_THROWS_WITH(
-	    FunctionSignature().AddPack("T").AddParameter("x", TypeName::TUPLE({TypeName::EXPAND(t)})).Verify(),
+	    FunctionSignature().AddPack("T").AddParameter("x", TypePattern::TUPLE({TypePattern::EXPAND(t)})).Verify(),
 	    Catch::Contains("'*(*T)' expands '*T', which is an expansion itself: a pack is expanded once"));
-	REQUIRE_THROWS_WITH(FunctionSignature().AddPack("T").AddArgs("args", TypeName::EXPAND(TypeName::LIST(t))).Verify(),
-	                    Catch::Contains("'*((*T)[])' expands '*T', which is an expansion itself"));
+	REQUIRE_THROWS_WITH(
+	    FunctionSignature().AddPack("T").AddArgs("args", TypePattern::EXPAND(TypePattern::LIST(t))).Verify(),
+	    Catch::Contains("'*((*T)[])' expands '*T', which is an expansion itself"));
 	REQUIRE_THROWS_WITH(FunctionSignature().AddVariable("T").AddArgs("args", lists).Verify(),
 	                    Catch::Contains("'*(T[])' expands no pack: an expansion is over one pack of the signature"));
 	REQUIRE_THROWS_WITH(
-	    FunctionSignature().AddArgs("args", TypeName::EXPAND(TypeName::LIST(LogicalType::INTEGER))).Verify(),
+	    FunctionSignature().AddArgs("args", TypePattern::EXPAND(TypePattern::LIST(LogicalType::INTEGER))).Verify(),
 	    Catch::Contains("'*(INTEGER[])' expands no pack"));
 	REQUIRE_THROWS_WITH(
 	    FunctionSignature()
 	        .AddPack("T")
 	        .AddPack("U")
-	        .AddArgs("args", TypeName::EXPAND(TypeName::MAP(TypeName::VARIABLE("T"), TypeName::VARIABLE("U"))))
+	        .AddArgs("args",
+	                 TypePattern::EXPAND(TypePattern::MAP(TypePattern::VARIABLE("T"), TypePattern::VARIABLE("U"))))
 	        .Verify(),
 	    Catch::Contains("'*(MAP(T, U))' expands more than one pack: an expansion is over one pack of the signature"));
 	// of the kind of the expansion
 	REQUIRE_THROWS_WITH(FunctionSignature()
 	                        .AddPack("T")
-	                        .AddKwargs("kwargs", TypeName::EXPAND_NAMED(TypeName::LIST(unstarred)))
+	                        .AddKwargs("kwargs", TypePattern::EXPAND_NAMED(TypePattern::LIST(unstarred)))
 	                        .Verify(),
 	                    Catch::Contains("Pack '*T' is used as '**(T[])': its types have no labels"));
-	REQUIRE_THROWS_WITH(
-	    FunctionSignature().AddNamedPack("KV").AddArgs("args", TypeName::EXPAND(TypeName::LIST(unstarred_kv))).Verify(),
-	    Catch::Contains("Pack '**KV' is used as '*(KV[])' by parameter"));
+	REQUIRE_THROWS_WITH(FunctionSignature()
+	                        .AddNamedPack("KV")
+	                        .AddArgs("args", TypePattern::EXPAND(TypePattern::LIST(unstarred_kv)))
+	                        .Verify(),
+	                    Catch::Contains("Pack '**KV' is used as '*(KV[])' by parameter"));
 	// a pattern is expanded as the type of a variadic parameter of its kind: every argument is matched against it
 	REQUIRE_NOTHROW(FunctionSignature().AddPack("T").AddArgs("args", lists).Verify());
 	REQUIRE_NOTHROW(FunctionSignature()
 	                    .AddNamedPack("KV")
-	                    .AddKwargs("kwargs", TypeName::EXPAND_NAMED(TypeName::LIST(unstarred_kv)))
+	                    .AddKwargs("kwargs", TypePattern::EXPAND_NAMED(TypePattern::LIST(unstarred_kv)))
 	                    .Verify());
 	REQUIRE_NOTHROW(FunctionSignature()
 	                    .AddVariable("K")
 	                    .AddPack("T")
-	                    .AddArgs("args", TypeName::EXPAND(TypeName::MAP(TypeName::VARIABLE("K"), unstarred)))
+	                    .AddArgs("args", TypePattern::EXPAND(TypePattern::MAP(TypePattern::VARIABLE("K"), unstarred)))
 	                    .Verify());
 	REQUIRE_THROWS_WITH(FunctionSignature().AddPack("T").AddParameter("x", lists).Verify(),
 	                    Catch::Contains("a pack '*(T[])' is the type of a '*args' parameter"));
 	// a type takes a pack by itself
-	REQUIRE_THROWS_WITH(FunctionSignature().AddPack("T").AddParameter("x", TypeName::TUPLE({lists})).Verify(),
+	REQUIRE_THROWS_WITH(FunctionSignature().AddPack("T").AddParameter("x", TypePattern::TUPLE({lists})).Verify(),
 	                    Catch::Contains("'*(T[])' expands a pattern in 'TUPLE(*(T[]))': a pattern is only expanded as "
 	                                    "the type of a variadic parameter, a type takes a pack by itself, as '*T'"));
 	REQUIRE_THROWS_WITH(FunctionSignature()
 	                        .AddPack("T")
-	                        .AddArgs("args", TypeName::PACK("T"))
-	                        .SetReturnType(TypeName::TUPLE({lists}))
+	                        .AddArgs("args", TypePattern::PACK("T"))
+	                        .SetReturnType(TypePattern::TUPLE({lists}))
 	                        .Verify(),
 	                    Catch::Contains("'*(T[])' expands a pattern in 'TUPLE(*(T[]))'"));
 
@@ -2250,27 +2269,29 @@ TEST_CASE("A signature that misuses a pack is rejected", "[api][function_binding
 
 	// a pack is the only argument of the type name that takes it, without a label
 	REQUIRE_THROWS_WITH(
-	    FunctionSignature().AddPack("T").AddParameter("x", TypeName::TUPLE({LogicalType::INTEGER, t})).Verify(),
+	    FunctionSignature().AddPack("T").AddParameter("x", TypePattern::TUPLE({LogicalType::INTEGER, t})).Verify(),
 	    Catch::Contains("Pack '*T' has to be the only argument of 'TUPLE(INTEGER, *T)'"));
-	REQUIRE_THROWS_WITH(FunctionSignature().AddPack("T").AddParameter("x", TypeName::TUPLE({t, t})).Verify(),
+	REQUIRE_THROWS_WITH(FunctionSignature().AddPack("T").AddParameter("x", TypePattern::TUPLE({t, t})).Verify(),
 	                    Catch::Contains("has to be the only argument"));
 	REQUIRE_THROWS_WITH(
-	    FunctionSignature().AddNamedPack("KV").AddParameter("x", TypeName::STRUCT({{"a", kv}})).Verify(),
+	    FunctionSignature().AddNamedPack("KV").AddParameter("x", TypePattern::STRUCT({{"a", kv}})).Verify(),
 	    Catch::Contains("Pack '**KV' has to be the only argument of 'STRUCT(a **KV)', without a label"));
 
 	// a built-in type takes a pack the way its constructor takes its parameters: TUPLE by position, STRUCT and
 	// UNION by name, and a type that takes a fixed number of parameters, or values, takes none
 	REQUIRE_THROWS_WITH(
-	    FunctionSignature().AddPack("T").AddParameter("x", TypeName(Identifier("STRUCT"), {t})).Verify(),
+	    FunctionSignature().AddPack("T").AddParameter("x", TypePattern(Identifier("STRUCT"), {t})).Verify(),
 	    Catch::Contains("Type STRUCT does not take the types of a pack '*T'"));
-	REQUIRE_THROWS_WITH(FunctionSignature().AddPack("T").AddParameter("x", TypeName(Identifier("UNION"), {t})).Verify(),
-	                    Catch::Contains("Type UNION does not take the types of a pack '*T'"));
-	REQUIRE_THROWS_WITH(FunctionSignature().AddNamedPack("KV").AddParameter("x", TypeName::TUPLE({kv})).Verify(),
+	REQUIRE_THROWS_WITH(
+	    FunctionSignature().AddPack("T").AddParameter("x", TypePattern(Identifier("UNION"), {t})).Verify(),
+	    Catch::Contains("Type UNION does not take the types of a pack '*T'"));
+	REQUIRE_THROWS_WITH(FunctionSignature().AddNamedPack("KV").AddParameter("x", TypePattern::TUPLE({kv})).Verify(),
 	                    Catch::Contains("Type TUPLE does not take the types of a pack '**KV'"));
-	REQUIRE_THROWS_WITH(FunctionSignature().AddPack("T").AddParameter("x", TypeName::LIST(t)).Verify(),
+	REQUIRE_THROWS_WITH(FunctionSignature().AddPack("T").AddParameter("x", TypePattern::LIST(t)).Verify(),
 	                    Catch::Contains("Type LIST does not take the types of a pack '*T'"));
-	REQUIRE_THROWS_WITH(FunctionSignature().AddPack("T").AddParameter("x", TypeName(Identifier("ENUM"), {t})).Verify(),
-	                    Catch::Contains("Type ENUM does not take the types of a pack '*T'"));
+	REQUIRE_THROWS_WITH(
+	    FunctionSignature().AddPack("T").AddParameter("x", TypePattern(Identifier("ENUM"), {t})).Verify(),
+	    Catch::Contains("Type ENUM does not take the types of a pack '*T'"));
 
 	// a pack by itself is not a type: it is what "*args" receives, or "**kwargs" if it is a named pack
 	REQUIRE_THROWS_WITH(FunctionSignature().AddPack("T").AddParameter("x", t).Verify(),
@@ -2284,7 +2305,7 @@ TEST_CASE("A signature that misuses a pack is rejected", "[api][function_binding
 
 	// a pack is a type variable where ANY may not be used next to one
 	REQUIRE_THROWS_WITH(
-	    FunctionSignature().AddPack("T").AddParameter("x", TypeName::MAP(LogicalType::ANY, tuple)).Verify(),
+	    FunctionSignature().AddPack("T").AddParameter("x", TypePattern::MAP(LogicalType::ANY, tuple)).Verify(),
 	    Catch::Contains("uses ANY as a part of its type"));
 }
 
@@ -2359,8 +2380,8 @@ static FunctionSignature GetTupleSearchSignature() {
 	return FunctionSignature()
 	    .AddPack("T")
 	    .AddVariable("U")
-	    .AddParameter("struct", TypeName::TUPLE({TypeName::PACK("T")}))
-	    .AddParameter("entry", TypeName::VARIABLE("U"))
+	    .AddParameter("struct", TypePattern::TUPLE({TypePattern::PACK("T")}))
+	    .AddParameter("entry", TypePattern::VARIABLE("U"))
 	    .SetReturnType(LogicalType::BOOLEAN);
 }
 
@@ -2441,8 +2462,8 @@ TEST_CASE("A positional pack is the types of the tuple that is passed as it", "[
 	// one parameter uses a pack, so that one argument says what it is
 	REQUIRE_THROWS_WITH(FunctionSignature()
 	                        .AddPack("T")
-	                        .AddParameter("x", TypeName::TUPLE({TypeName::PACK("T")}))
-	                        .AddParameter("y", TypeName::TUPLE({TypeName::PACK("T")}))
+	                        .AddParameter("x", TypePattern::TUPLE({TypePattern::PACK("T")}))
+	                        .AddParameter("y", TypePattern::TUPLE({TypePattern::PACK("T")}))
 	                        .Verify(),
 	                    Catch::Contains("Pack '*T' is used by the parameters more than once"));
 }
@@ -2450,13 +2471,13 @@ TEST_CASE("A positional pack is the types of the tuple that is passed as it", "[
 TEST_CASE("A pack ranks like a type variable in the type that takes it", "[api][function_binding]") {
 	DuckDB db(nullptr);
 	Connection con(db);
-	const auto t = TypeName::VARIABLE("T");
-	const auto pack_tuple = TypeName::TUPLE({TypeName::PACK("P")});
-	const auto int_varchar_tuple = TypeName::TUPLE({LogicalType::INTEGER, LogicalType::VARCHAR});
+	const auto t = TypePattern::VARIABLE("T");
+	const auto pack_tuple = TypePattern::TUPLE({TypePattern::PACK("P")});
+	const auto int_varchar_tuple = TypePattern::TUPLE({LogicalType::INTEGER, LogicalType::VARCHAR});
 	// f(x TUPLE(*P)), f(x T[]), f(x T), f(x TUPLE(INTEGER, VARCHAR))
 	const auto packed =
 	    FunctionSignature().AddPack("P").AddParameter("x", pack_tuple).SetReturnType(LogicalType::INTEGER);
-	const auto listed = GetSelectionSignature({TypeName::LIST(t)});
+	const auto listed = GetSelectionSignature({TypePattern::LIST(t)});
 	const auto generic = GetSelectionSignature({t});
 	const auto concrete = GetSelectionSignature({int_varchar_tuple});
 
@@ -2504,7 +2525,7 @@ TEST_CASE("A pack ranks like a type variable in the type that takes it", "[api][
 static FunctionSignature GetStructKeysSignature() {
 	return FunctionSignature()
 	    .AddNamedPack("KV")
-	    .AddParameter("struct", TypeName(Identifier("STRUCT"), {TypeName::NAMED_PACK("KV")}))
+	    .AddParameter("struct", TypePattern(Identifier("STRUCT"), {TypePattern::NAMED_PACK("KV")}))
 	    .SetReturnType(LogicalType::INTEGER);
 }
 
@@ -2526,7 +2547,7 @@ TEST_CASE("A named pack is the fields of the struct that is passed as it", "[api
 	    ScalarFunction("tag",
 	                   FunctionSignature()
 	                       .AddNamedPack("KV")
-	                       .AddParameter("union", TypeName(Identifier("UNION"), {TypeName::NAMED_PACK("KV")}))
+	                       .AddParameter("union", TypePattern(Identifier("UNION"), {TypePattern::NAMED_PACK("KV")}))
 	                       .SetReturnType(LogicalType::INTEGER),
 	                   NoopExec));
 
@@ -2614,8 +2635,8 @@ TEST_CASE("A named pack is used without its labels in a return type", "[api][fun
 	const auto nested_struct = LogicalType::STRUCT({{"s", structure}, {"l", LogicalType::LIST(LogicalType::DOUBLE)}});
 	const auto empty_struct = LogicalType::STRUCT(child_list_t<LogicalType>());
 	const auto tuple = LogicalType::TUPLE({LogicalType::INTEGER, LogicalType::VARCHAR});
-	const TypeName named_struct(Identifier("STRUCT"), {TypeName::NAMED_PACK("KW")});
-	const auto stripped = TypeName::TUPLE({TypeName::PACK("KW")});
+	const TypePattern named_struct(Identifier("STRUCT"), {TypePattern::NAMED_PACK("KW")});
+	const auto stripped = TypePattern::TUPLE({TypePattern::PACK("KW")});
 	// values("struct" STRUCT(**KW)) -> TUPLE(*KW), values("struct" TUPLE(*T)) -> TUPLE(*T)
 	ScalarFunctionSet values("values");
 	values.AddFunction(ScalarFunction(
@@ -2624,11 +2645,11 @@ TEST_CASE("A named pack is used without its labels in a return type", "[api][fun
 	values.AddFunction(ScalarFunction("values",
 	                                  FunctionSignature()
 	                                      .AddPack("T")
-	                                      .AddParameter("struct", TypeName::TUPLE({TypeName::PACK("T")}))
-	                                      .SetReturnType(TypeName::TUPLE({TypeName::PACK("T")})),
+	                                      .AddParameter("struct", TypePattern::TUPLE({TypePattern::PACK("T")}))
+	                                      .SetReturnType(TypePattern::TUPLE({TypePattern::PACK("T")})),
 	                                  NoopExec));
 	REQUIRE(stripped.ToString() == "TUPLE(*KW)");
-	REQUIRE(stripped != TypeName::TUPLE({TypeName::NAMED_PACK("KW")}));
+	REQUIRE(stripped != TypePattern::TUPLE({TypePattern::NAMED_PACK("KW")}));
 	REQUIRE(values.GetOverload(0).GetSignature().ToString() == "(\"struct\" STRUCT(**KW)) -> TUPLE(*KW)");
 	// pairs("struct" STRUCT(**KW)) -> TUPLE(*KW)[]
 	ScalarFunctionSet pairs("pairs");
@@ -2636,7 +2657,7 @@ TEST_CASE("A named pack is used without its labels in a return type", "[api][fun
 	                                 FunctionSignature()
 	                                     .AddNamedPack("KW")
 	                                     .AddParameter("struct", named_struct)
-	                                     .SetReturnType(TypeName::LIST(stripped)),
+	                                     .SetReturnType(TypePattern::LIST(stripped)),
 	                                 NoopExec));
 
 	con.context->RunFunctionInTransaction([&]() {
@@ -2686,12 +2707,13 @@ TEST_CASE("A named pack is used without its labels in a return type", "[api][fun
 TEST_CASE("A struct with names and a tuple each select the overload of their kind", "[api][function_binding]") {
 	DuckDB db(nullptr);
 	Connection con(db);
-	const auto t = TypeName::VARIABLE("T");
+	const auto t = TypePattern::VARIABLE("T");
 	const auto named = GetStructKeysSignature();
-	const auto positional = FunctionSignature().AddPack("P").AddParameter("x", TypeName::TUPLE({TypeName::PACK("P")}));
+	const auto positional =
+	    FunctionSignature().AddPack("P").AddParameter("x", TypePattern::TUPLE({TypePattern::PACK("P")}));
 	const auto generic = GetSelectionSignature({t});
-	const auto listed = GetSelectionSignature({TypeName::LIST(t)});
-	const auto concrete = GetSelectionSignature({TypeName::STRUCT({{"a", LogicalType::INTEGER}})});
+	const auto listed = GetSelectionSignature({TypePattern::LIST(t)});
+	const auto concrete = GetSelectionSignature({TypePattern::STRUCT({{"a", LogicalType::INTEGER}})});
 
 	con.context->RunFunctionInTransaction([&]() {
 		const auto structure = LogicalType::STRUCT({{"a", LogicalType::INTEGER}});
@@ -2762,36 +2784,37 @@ TEST_CASE("A struct with names and a tuple each select the overload of their kin
 TEST_CASE("A pattern that a variadic parameter expands is matched by every argument", "[api][function_binding]") {
 	DuckDB db(nullptr);
 	Connection con(db);
-	const auto t = TypeName::VARIABLE("T");
-	const auto lists = TypeName::EXPAND(TypeName::LIST(t));
+	const auto t = TypePattern::VARIABLE("T");
+	const auto lists = TypePattern::EXPAND(TypePattern::LIST(t));
 	// zip(*lists *(T[])) -> TUPLE(*T)[]
 	ScalarFunctionSet zip("zip");
 	zip.AddFunction(ScalarFunction("zip",
 	                               FunctionSignature()
 	                                   .AddPack("T")
 	                                   .AddArgs("lists", lists)
-	                                   .SetReturnType(TypeName::LIST(TypeName::TUPLE({TypeName::PACK("T")}))),
+	                                   .SetReturnType(TypePattern::LIST(TypePattern::TUPLE({TypePattern::PACK("T")}))),
 	                               NoopExec));
 	// tagged(**kwargs **(KV[])) -> STRUCT(**KV)
-	const TypeName named_struct(Identifier("STRUCT"), {TypeName::NAMED_PACK("KV")});
+	const TypePattern named_struct(Identifier("STRUCT"), {TypePattern::NAMED_PACK("KV")});
 	ScalarFunctionSet tagged("tagged");
-	tagged.AddFunction(
-	    ScalarFunction("tagged",
-	                   FunctionSignature()
-	                       .AddNamedPack("KV")
-	                       .AddKwargs("kwargs", TypeName::EXPAND_NAMED(TypeName::LIST(TypeName::VARIABLE("KV"))))
-	                       .SetReturnType(named_struct),
-	                   NoopExec));
+	tagged.AddFunction(ScalarFunction(
+	    "tagged",
+	    FunctionSignature()
+	        .AddNamedPack("KV")
+	        .AddKwargs("kwargs", TypePattern::EXPAND_NAMED(TypePattern::LIST(TypePattern::VARIABLE("KV"))))
+	        .SetReturnType(named_struct),
+	    NoopExec));
 	// keyed(*maps *(MAP(K, V))) -> K: one key type for all the maps, a value type for each
-	const auto k = TypeName::VARIABLE("K");
+	const auto k = TypePattern::VARIABLE("K");
 	ScalarFunctionSet keyed("keyed");
-	keyed.AddFunction(ScalarFunction("keyed",
-	                                 FunctionSignature()
-	                                     .AddVariable("K")
-	                                     .AddPack("V")
-	                                     .AddArgs("maps", TypeName::EXPAND(TypeName::MAP(k, TypeName::VARIABLE("V"))))
-	                                     .SetReturnType(k),
-	                                 NoopExec));
+	keyed.AddFunction(
+	    ScalarFunction("keyed",
+	                   FunctionSignature()
+	                       .AddVariable("K")
+	                       .AddPack("V")
+	                       .AddArgs("maps", TypePattern::EXPAND(TypePattern::MAP(k, TypePattern::VARIABLE("V"))))
+	                       .SetReturnType(k),
+	                   NoopExec));
 
 	const auto integers = LogicalType::LIST(LogicalType::INTEGER);
 	const auto strings = LogicalType::LIST(LogicalType::VARCHAR);
@@ -2878,27 +2901,27 @@ TEST_CASE("A pattern that a variadic parameter expands is matched by every argum
 TEST_CASE("A pack on a variadic parameter is the arguments it receives", "[api][function_binding]") {
 	DuckDB db(nullptr);
 	Connection con(db);
-	const auto t = TypeName::PACK("T");
+	const auto t = TypePattern::PACK("T");
 	// row(*args *T) -> TUPLE(*T), wrap(tuple TUPLE(*T)) -> TUPLE(*T)[]
 	ScalarFunctionSet row("row");
 	row.AddFunction(ScalarFunction(
-	    "row", FunctionSignature().AddPack("T").AddArgs("args", t).SetReturnType(TypeName::TUPLE({t})), NoopExec));
+	    "row", FunctionSignature().AddPack("T").AddArgs("args", t).SetReturnType(TypePattern::TUPLE({t})), NoopExec));
 	ScalarFunctionSet wrap("wrap");
 	wrap.AddFunction(ScalarFunction("wrap",
 	                                FunctionSignature()
 	                                    .AddPack("T")
-	                                    .AddParameter("tuple", TypeName::TUPLE({t}))
-	                                    .SetReturnType(TypeName::LIST(TypeName::TUPLE({t}))),
+	                                    .AddParameter("tuple", TypePattern::TUPLE({t}))
+	                                    .SetReturnType(TypePattern::LIST(TypePattern::TUPLE({t}))),
 	                                NoopExec));
 
 	// wrap(struct STRUCT(**KV)) -> STRUCT(**KV)[]
-	const TypeName named_struct(Identifier("STRUCT"), {TypeName::NAMED_PACK("KV")});
+	const TypePattern named_struct(Identifier("STRUCT"), {TypePattern::NAMED_PACK("KV")});
 	ScalarFunctionSet wrap_named("wrap");
 	wrap_named.AddFunction(ScalarFunction("wrap",
 	                                      FunctionSignature()
 	                                          .AddNamedPack("KV")
 	                                          .AddParameter("struct", named_struct)
-	                                          .SetReturnType(TypeName::LIST(named_struct)),
+	                                          .SetReturnType(TypePattern::LIST(named_struct)),
 	                                      NoopExec));
 
 	// pack(**kwargs **KV) -> STRUCT(**KV), insert(struct STRUCT(**KV), **kwargs **N)
@@ -2906,7 +2929,7 @@ TEST_CASE("A pack on a variadic parameter is the arguments it receives", "[api][
 	pack.AddFunction(ScalarFunction("pack",
 	                                FunctionSignature()
 	                                    .AddNamedPack("KV")
-	                                    .AddKwargs("kwargs", TypeName::NAMED_PACK("KV"))
+	                                    .AddKwargs("kwargs", TypePattern::NAMED_PACK("KV"))
 	                                    .SetReturnType(named_struct),
 	                                NoopExec));
 	ScalarFunctionSet insert("insert");
@@ -2915,7 +2938,7 @@ TEST_CASE("A pack on a variadic parameter is the arguments it receives", "[api][
 	                                      .AddNamedPack("KV")
 	                                      .AddNamedPack("N")
 	                                      .AddParameter("struct", named_struct)
-	                                      .AddKwargs("kwargs", TypeName::NAMED_PACK("N"))
+	                                      .AddKwargs("kwargs", TypePattern::NAMED_PACK("N"))
 	                                      .SetReturnType(LogicalType::INTEGER),
 	                                  NoopExec));
 	// any(*args ANY)
@@ -3015,7 +3038,8 @@ TEST_CASE("A pack on a variadic parameter is the arguments it receives", "[api][
 		                    Catch::Contains(unresolved_message));
 		// an argument that does not fit says no pack either: it is there without elements, and the argument is
 		// passed as the tuple or the struct without parts if it is cast to it
-		for (auto &other : {LogicalType::LIST(LogicalType::INTEGER), LogicalType::STRUCT({{"a", LogicalType::INTEGER}})}) {
+		for (auto &other :
+		     {LogicalType::LIST(LogicalType::INTEGER), LogicalType::STRUCT({{"a", LogicalType::INTEGER}})}) {
 			selection = FunctionBinder::SelectFunction(*con.context, wrap, {other});
 			REQUIRE(GetMismatches(selection)[0].GetType() == FunctionMismatch::Type::INCOMPATIBLE_ARGUMENT);
 			REQUIRE(GetMismatches(selection)[0].Cast<FunctionMismatch::IncompatibleArgument>().argument == 0);
@@ -3033,7 +3057,8 @@ TEST_CASE("A pack on a variadic parameter is the arguments it receives", "[api][
 			selection = FunctionBinder::SelectFunction(*con.context, wrap_named, {other});
 			REQUIRE(selection.IsSuccess());
 			REQUIRE(selection.GetBinding().variables.GetPack("KV").Count() == 0);
-			REQUIRE(selection.GetBinding().layout.arguments[0].type == LogicalType::STRUCT(child_list_t<LogicalType>()));
+			REQUIRE(selection.GetBinding().layout.arguments[0].type ==
+			        LogicalType::STRUCT(child_list_t<LogicalType>()));
 		}
 	});
 }

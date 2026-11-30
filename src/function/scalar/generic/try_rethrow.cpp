@@ -26,8 +26,8 @@ ScalarFunction TryRethrowFun::GetFunction() {
 	                   FunctionSignature()
 	                       .AddVariable("T")
 	                       .AddParameter("error", LogicalType::BOOLEAN)
-	                       .AddParameter("value", TypeName::VARIABLE("T"))
-	                       .SetReturnType(TypeName::VARIABLE("T")),
+	                       .AddParameter("value", TypePattern::VARIABLE("T"))
+	                       .SetReturnType(TypePattern::VARIABLE("T")),
 	                   TryRethrowFunction);
 	fun.SetBindCallback(TryRethrowBind);
 	// a NULL flag (from an empty subquery) must reach the function unchanged, and the value must not

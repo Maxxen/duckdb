@@ -348,7 +348,7 @@ unique_ptr<FunctionData> BindMedianAbsoluteDeviationDecimal(BindAggregateFunctio
 AggregateFunctionSet MadFun::GetFunctions() {
 	AggregateFunctionSet mad("mad");
 	// the deviation of decimals is of the decimal they are passed as
-	auto decimal_type = TypeName::DECIMAL(TypeName::VARIABLE("W"), TypeName::VARIABLE("S"));
+	auto decimal_type = TypePattern::DECIMAL(TypePattern::VARIABLE("W"), TypePattern::VARIABLE("S"));
 	AggregateFunction decimal_mad(FunctionSignature()
 	                                  .AddVariable("W", TypeVariable::Kind::INTEGER)
 	                                  .AddVariable("S", TypeVariable::Kind::INTEGER)

@@ -336,7 +336,7 @@ ScalarFunction ListConcatFun::GetFunction() {
 	// every argument is a list of its own type: the type the lists are concatenated as is set in the binder function
 	auto fun = ScalarFunction(FunctionSignature()
 	                              .AddPack("T")
-	                              .AddArgs("args", TypeName::EXPAND(TypeName::LIST(TypeName::VARIABLE("T"))))
+	                              .AddArgs("args", TypePattern::EXPAND(TypePattern::LIST(TypePattern::VARIABLE("T"))))
 	                              .SetReturnType(ReturnType::ANY(ConcatReturnType<ConcatKind::LIST_CONCAT>)),
 	                          ConcatFunction, BindConcatFunction, ListConcatStats);
 	fun.SetNullHandling(FunctionNullHandling::SPECIAL_HANDLING);
@@ -355,9 +355,9 @@ ScalarFunction ConcatFun::GetFunction() {
 	ScalarFunction concat("concat",
 	                      FunctionSignature()
 	                          .AddVariable("T")
-	                          .AddParameter("value", TypeName::VARIABLE("T"))
+	                          .AddParameter("value", TypePattern::VARIABLE("T"))
 	                          .AddPack("A")
-	                          .AddArgs("args", TypeName::PACK("A"))
+	                          .AddArgs("args", TypePattern::PACK("A"))
 	                          .SetReturnType(ReturnType::ANY(ConcatReturnType<ConcatKind::CONCAT>)),
 	                      ConcatFunction, BindConcatFunction);
 	concat.SetNullHandling(FunctionNullHandling::SPECIAL_HANDLING);
@@ -369,8 +369,8 @@ ScalarFunction ConcatOperatorFun::GetFunction() {
 	                         FunctionSignature()
 	                             .AddVariable("T")
 	                             .AddVariable("U")
-	                             .AddParameter("arg1", TypeName::VARIABLE("T"))
-	                             .AddParameter("arg2", TypeName::VARIABLE("U"))
+	                             .AddParameter("arg1", TypePattern::VARIABLE("T"))
+	                             .AddParameter("arg2", TypePattern::VARIABLE("U"))
 	                             .SetReturnType(ReturnType::ANY(ConcatReturnType<ConcatKind::CONCAT_OPERATOR>)),
 	                         ConcatFunction, BindConcatOperator);
 	return concat_op;
