@@ -4,6 +4,7 @@
 #include "duckdb/catalog/catalog_entry/type_catalog_entry.hpp"
 #include "duckdb/catalog/default/default_types.hpp"
 #include "duckdb/common/numeric_utils.hpp"
+#include "duckdb/common/printer.hpp"
 #include "duckdb/common/type_visitor.hpp"
 #include "duckdb/execution/expression_executor.hpp"
 #include "duckdb/function/cast/cast_function_set.hpp"
@@ -367,6 +368,8 @@ public:
 public:
 	//! Match the call against the overload: how it binds - or why the call does not match
 	Result<FunctionBinding, MatchFailure> Match() const;
+	//! Prototype of a simpler Match, see Bind
+	Result<FunctionBinding, MatchFailure> MatchSimple() const;
 
 private:
 	//! The passes, in their order
@@ -1080,45 +1083,20 @@ Result<FunctionBinding, MatchFailure> OverloadMatcher::Match() const {
 	return std::move(binding);
 }
 
-
-struct Argument {
-
-	static Argument Default(idx_t param, LogicalType type) {
-		return { param, std::move(type)};
-	}
-	static Argument Regular(idx_t param, idx_t arg, LogicalType type) {
-		return { param, arg, std::move(type)};
-	}
-
-	bool IsDefaultArgument() const { return !arg; }
-	idx_t GetParameter() const { return param; }
-	optional<idx_t> GetArgument() const { return arg; }
-	const LogicalType &GetType() const { return type; }
-
-private:
-	Argument(idx_t param, LogicalType type) : param(param), type(std::move(type)) {}
-	Argument(idx_t param, idx_t arg, LogicalType type) : param(param), arg(arg), type(std::move(type)) {}
-
-	idx_t param;
-	optional<idx_t> arg;
-	LogicalType type;
+struct PositionalTypePack {
+	vector<LogicalType> types;
 };
 
-struct Layout {
-	vector<Argument> args;
-	idx_t positional_args;
-	vector<Identifier> named_args;
+struct NamedTypePack {
+	child_list_t<LogicalType> types;
 };
-
-static optional<Layout> GetLayout(const FunctionSignature &sig, const FunctionCallArguments &call) {
-
-	return {};
-}
 
 struct VariableBindings {
 
 	identifier_map_t<vector<Value>> values;
 	identifier_map_t<vector<LogicalType>> types;
+	identifier_map_t<vector<PositionalTypePack>> type_packs;
+	identifier_map_t<vector<NamedTypePack>> named_type_packs;
 
 	void RegisterValue(const Identifier &name) {
 		values.emplace(name, vector<Value>());
@@ -1143,33 +1121,72 @@ struct VariableBindings {
 			it->second.push_back(type);
 		}
 	}
+	//! Bind a bare name to what it is paired with: kept if the name is a variable of that kind
+	void Add(const Identifier &ident, const Value &arg) {
+		if (arg.type().id() == LogicalTypeId::TYPE) {
+			const auto type = TypeValue::GetType(arg);
+			AddType(ident, type);
+			if (IsUntyped(type) || type.id() == LogicalTypeId::STRING_LITERAL) {
+				// It stands for a value just as well: a NULL of it
+				AddValue(ident, Value(type));
+			}
+			return;
+		}
+		AddValue(ident, arg);
+		if (IsUntyped(arg.type())) {
+			AddType(ident, arg.type());
+		}
+	}
 };
 
-// returns false if a variable is undetermined or its candidates conflict
-static bool UnifyTypes(const TypeCache &cache, const VariableBindings &bindings, identifier_map_t<Value> &results) {
-	for (auto &[name, binding] : bindings.types) {
+// returns why not if a variable is undetermined or its candidates conflict
+static optional<MatchFailure> UnifyTypes(const TypeCache &cache, const FunctionSignature &sig,
+                                         const VariableBindings &bindings, identifier_map_t<Value> &results) {
+	// In the order the signature declares them: the first variable that fails is reported
+	for (auto &var : sig.GetVariables()) {
+		auto &name = var.GetName();
+		auto entry = bindings.types.find(name);
+		if (entry == bindings.types.end()) {
+			continue;
+		}
+		auto &binding = entry->second;
 		if (binding.empty()) {
-			return false;
+			return MatchFailure {0, FunctionMismatch::TemplateUnresolved {name.GetIdentifierName(), false}};
 		}
 		// Try to fold the candidates into the common supertype
 		LogicalType resolved = LogicalType::SQLNULL;
 		for (auto &candidate : binding) {
 			LogicalType result;
 			if (!LogicalType::TryGetMaxLogicalType(cache.GetContext(), resolved, candidate, result, nullptr, PromotionPolicy::NormalizeLiterals(false))) {
-				return false;
+				FunctionMismatch::TemplateDeduction conflict;
+				conflict.template_name = name.GetIdentifierName();
+				conflict.inferred_types = {resolved, candidate};
+				return MatchFailure {0, std::move(conflict)};
 			}
 			resolved = std::move(result);
 		}
-		results[name] = Value::TYPE(LogicalType::NormalizeType(resolved));
+		auto type = LogicalType::NormalizeType(resolved);
+
+		// A constrained variable is a type of exactly its kind, or the type of a NULL. Nothing is converted to be
+		// of the kind, and a type with an alias is a type of its own
+		const auto constraint = sig.GetConstraint(name);
+		const bool is_of_kind = type.id() == constraint || type.id() == LogicalTypeId::SQLNULL;
+		if (constraint != LogicalTypeId::INVALID && !(type.GetAlias().empty() && is_of_kind)) {
+			FunctionMismatch::TemplateDeduction conflict;
+			conflict.template_name = name.GetIdentifierName();
+			conflict.inferred_types = {type};
+			return MatchFailure {0, std::move(conflict)};
+		}
+		results[name] = Value::TYPE(type);
 	}
-	return true;
+	return nullopt;
 }
 
-// returns false if a variable is undetermined or its candidates conflict
-static bool UnifyVariables(const VariableBindings &bindings, identifier_map_t<Value> &results) {
+// returns why not if a variable is undetermined or its candidates conflict
+static optional<MatchFailure> UnifyVariables(const VariableBindings &bindings, identifier_map_t<Value> &results) {
 	for (auto &[name, binding] : bindings.values) {
 		if (binding.empty()) {
-			return false;
+			return MatchFailure {0, FunctionMismatch::TemplateUnresolved {name.GetIdentifierName(), true}};
 		}
 		optional_ptr<const Value> found;
 		bool is_unresolved = false;
@@ -1181,84 +1198,212 @@ static bool UnifyVariables(const VariableBindings &bindings, identifier_map_t<Va
 			if (!found) {
 				found = candidate;
 			} else if (!Value::NotDistinctFrom(*found, candidate)) {
-				return false;
+				FunctionMismatch::TemplateDeduction conflict;
+				conflict.template_name = name.GetIdentifierName();
+				conflict.inferred_values = {*found, candidate};
+				return MatchFailure {0, std::move(conflict)};
 			}
 		}
 		if (!found && is_unresolved) {
-			// Only an unresolved parameter says the value
+			// Only an unresolved parameter is bound to the variable
 			throw ParameterNotResolvedException();
 		}
 		results[name] = found ? *found : Value();
 	}
-	return true;
+	return nullopt;
 }
 
-//! "type" is SQLNULL or UNKNOWN: every variable in the pattern takes it
-static void PoisonPatternBindings(const TypeName &pat, const LogicalType &type, VariableBindings &bindings) {
-	D_ASSERT(IsUntyped(type));
-
-	// Only the kind the name is registered as is added
-	bindings.AddType(pat.GetName(), type);
-	bindings.AddValue(pat.GetName(), Value(type));
-
-	for (auto &part : pat.GetArguments()) {
-		if (part.IsType()) {
-			PoisonPatternBindings(part.GetType(), type, bindings);
+//! The parts that a type has where a type of the kind of the pattern is declared: the width and scale of
+//! DECIMAL(10,0) for an INTEGER passed as a DECIMAL(W, S), the element type for an array passed as a list. A NULL,
+//! an unresolved parameter and a string literal have no parts of their own: every part of the pattern takes them,
+//! or for a NULL what stands for the kind. Nothing is constructed - nullopt if it is not passed as one
+static optional<child_list_t<Value>> CoerceToKindOf(const TypeName &pat, const LogicalType &type) {
+	if (!pat.HasArguments()) {
+		return nullopt;
+	}
+	const auto kind = DefaultTypeGenerator::GetDefaultType(pat.GetName());
+	const bool is_null = type.id() == LogicalTypeId::SQLNULL;
+	child_list_t<Value> parts;
+	if (is_null && kind == LogicalTypeId::DECIMAL) {
+		parts.emplace_back(Identifier(), Value::UINTEGER(18));
+		parts.emplace_back(Identifier(), Value::UINTEGER(3));
+		return parts;
+	}
+	if (is_null && kind == LogicalTypeId::ARRAY) {
+		parts.emplace_back(Identifier(), Value::TYPE(LogicalType::SQLNULL));
+		parts.emplace_back(Identifier(), Value::BIGINT(1));
+		return parts;
+	}
+	if (IsUntyped(type) || type.id() == LogicalTypeId::STRING_LITERAL) {
+		for (auto &part : pat.GetArguments()) {
+			parts.emplace_back(part.GetLabel(), Value::TYPE(type));
 		}
+		return parts;
 	}
+	uint32_t width, scale;
+	if (kind == LogicalTypeId::DECIMAL && type.GetDecimalProperties(width, scale)) {
+		// a number is passed as the decimal that holds it
+		parts.emplace_back(Identifier(), Value::UINTEGER(width));
+		parts.emplace_back(Identifier(), Value::UINTEGER(scale));
+		return parts;
+	}
+	if (kind == LogicalTypeId::LIST && type.id() == LogicalTypeId::ARRAY) {
+		parts.emplace_back(Identifier(), Value::TYPE(ArrayType::GetChildType(type)));
+		return parts;
+	}
+	return nullopt;
 }
 
-//! Collect what the argument says the variables of the pattern are. Never rejects: a variable that nothing is
-//! said about fails in unification, anything else in the cast to the constructed parameter type
+//! Match the argument against the pattern and bind the variables of the pattern to the parts they are paired with.
+//! Never rejects: a variable without bindings fails in unification, anything else in the cast to the constructed
+//! parameter type
 static void CollectPatternBindings(const TypeName &pat, const Value &arg, VariableBindings &bindings) {
-
-	if (IsUntyped(arg.type())) {
-		// An untyped value can stand for a type or a value
-		PoisonPatternBindings(pat, arg.type(), bindings);
+	if (!pat.HasArguments()) {
+		// A bare name: the bindings keep it if it is a variable
+		bindings.Add(pat.GetName(), arg);
 		return;
 	}
 
-	if (arg.type().id() != LogicalTypeId::TYPE) {
-		// A value only says something to a value variable
-		bindings.AddValue(pat.GetName(), arg);
+	// A NULL or unresolved value is treated as that type
+	const auto type_value = IsUntyped(arg.type()) ? Value::TYPE(arg.type()) : arg;
+	if (type_value.type().id() != LogicalTypeId::TYPE) {
+		// A value has no parts to pair with a pattern that has them
 		return;
 	}
+	const auto typ = TypeValue::GetType(type_value);
 
-	const auto typ = TypeValue::GetType(arg);
-
-	if (IsUntyped(typ)) {
-		PoisonPatternBindings(pat, typ, bindings);
-		return;
-	}
-
-	if (!pat.HasArguments() && bindings.IsTypeVariable(pat.GetName())) {
-		bindings.AddType(pat.GetName(), typ);
-		return;
+	child_list_t<Value> typ_parts;
+	if (pat.GetName() == typ.GetName()) {
+		typ_parts = typ.GetParameters();
+	} else {
+		// Pair the parts it has where the kind of the pattern is declared
+		auto coerced = CoerceToKindOf(pat, typ);
+		if (!coerced) {
+			// A type of another kind has no parts to pair, the cast decides
+			return;
+		}
+		typ_parts = std::move(*coerced);
 	}
 
 	auto &pat_parts = pat.GetArguments();
-
-	// TODO: coerce to the type family of the pattern first
-	if (pat.GetName() != typ.GetName() || pat_parts.size() != typ.GetParameterCount()) {
-		// A type of another kind has no parts to pair, the cast decides
+	if (pat_parts.size() != typ_parts.size()) {
 		return;
 	}
 
-	// TODO: Also pass by name...?
+	// A labelled part is paired with the parameter of its name, an unlabelled one with the one at its position
 	for (idx_t part_idx = 0; part_idx < pat_parts.size(); part_idx++) {
 		const auto &pat_part = pat_parts[part_idx];
-		if (pat_part.IsType()) {
-			CollectPatternBindings(pat_part.GetType(), typ.GetParameter(part_idx), bindings);
+		if (!pat_part.IsType()) {
+			continue;
+		}
+		auto &label = pat_part.GetLabel();
+		if (label.empty()) {
+			CollectPatternBindings(pat_part.GetType(), typ_parts[part_idx].second, bindings);
+			continue;
+		}
+		for (auto &[part_name, part_value] : typ_parts) {
+			if (part_name == label) {
+				CollectPatternBindings(pat_part.GetType(), part_value, bindings);
+				break;
+			}
 		}
 	}
 }
+
+
+struct TypePattern {
+	enum class Kind { Type, Variable, Literal, Expansion }; // Should be Variable/Type/Expansion/Literal
+	struct Type {
+		Identifier name;
+		child_list_t<shared_ptr<const TypePattern>> children;
+	};
+	struct Variable {
+		idx_t index;
+	};
+	struct Literal {
+
+	};
+	struct Expansion {
+		vector<Identifier> packs;        // the packs this expansion ranges over, in lockstep
+		shared_ptr<const TypePattern> pattern;
+	};
+public:
+	auto GetKind() const -> Kind { return kind; }
+	template<class T> const T& Cast() const { return std::get<T>(value); }
+private:
+	Kind kind;
+	std::variant<Variable, Type, Expansion> value;
+};
+
+using Resolver = std::function<void(const Identifier &, const Value &)>;
+
+static void GetBindings(const Pattern &pat, const Value &value, const Resolver &resolver) {
+
+	switch (pat.GetKind()) {
+	case Pattern::Kind::Simple: {
+		auto &[name] = pat.Cast<Pattern::Simple>();
+		// Resolve as name/type
+		resolver(name, value);
+	} break;
+	case Pattern::Kind::Complex: {
+		auto &[name, pat_parts] = pat.Cast<Pattern::Complex>();
+		if (value.type().id() != LogicalTypeId::TYPE) {
+			// Error!
+		}
+		auto typ = TypeValue::GetType(value);
+		if (typ.GetParameterCount() != pat_parts.size()) {
+			// Error!
+		}
+
+		for (idx_t part_idx = 0; part_idx < pat_parts.size(); part_idx++) {
+			const auto &pat_part = pat_parts[part_idx];
+			const auto typ_part = typ.GetParameter(part_idx);
+			GetBindings(*pat_part, typ_part, resolver);
+		}
+
+	} break;
+	case Pattern::Kind::Expansion: {
+		auto &[packs, pattern] = pat.Cast<Pattern::Expansion>();
+
+		identifier_map_t<vector<Value>> members;
+
+		Resolver pack_resolver = [&](const Identifier &name, const Value &value) {
+			for (auto &pack_name : packs) {
+				if (name == pack_name) {
+					members[pack_name].push_back(value);
+				} else {
+					resolver(name, value);
+				}
+			}
+		};
+
+		GetBindings(*pattern, value, pack_resolver);
+
+		for (auto &pack_name : packs) {
+			auto tuple = LogicalType::TUPLE(members[pack_name]);
+			resolver(pack_name, tuple);
+		}
+
+	} break;
+	}
+}
+
+
 
 static optional<Value> SubstitutePattern(const TypeName &pat, TypeCache &cache,
 	identifier_map_t<Value> &variables) {
 
-	if (const auto it = variables.find(pat.GetName()); it != variables.end()) {
-		// Is a bound variable, return!
-		return it->second;
+	if (!pat.HasArguments()) {
+		if (const auto it = variables.find(pat.GetName()); it != variables.end()) {
+			// Is a bound variable, return!
+			return it->second;
+		}
+
+		// This is a simple builtin type without any arguments
+		const auto type = LogicalType(pat.GetBuiltinType());
+		if (type.IsComplete()) {
+			return Value::TYPE(type);
+		}
 	}
 
 	vector<TypeArgument> arguments;
@@ -1276,21 +1421,44 @@ static optional<Value> SubstitutePattern(const TypeName &pat, TypeCache &cache,
 		}
 	}
 
-	// Make the type!
-	auto result = cache.Construct(pat.GetName(), arguments);
+	// Make the type! A constructor that does not take the parts makes none, e.g. a value variable that is a NULL
+	LogicalType result;
+	try {
+		result = cache.Construct(pat.GetName(), arguments);
+	} catch (const Exception &ex) {
+		const auto error_type = ErrorData(ex).Type();
+		if (error_type != ExceptionType::BINDER && error_type != ExceptionType::INVALID_INPUT) {
+			throw;
+		}
+		return {};
+	}
 	if (result.id() == LogicalTypeId::INVALID) {
 		return {};
 	}
 	return Value::TYPE(result);
 }
 
-static bool Bind(TypeCache &cache, const FunctionSignature &sig, const FunctionCallArguments &call) {
-
-	auto layout = GetLayout(sig, call);
-	if (!layout) {
-		// err
+//! Legacy rule, to be removed: an argument that does not cast implicitly to the type of its parameter is passed
+//! anyway where the parameter uses a variable and the type is what the argument is promoted to, e.g. a BOOLEAN[]
+//! passed with an INTEGER[] to (T[], T[]). This is the only place the rule lives: disable it here
+static bool IsPassedToVariableLegacy(const TypeCache &cache, const FunctionSignature &sig, const TypeName &pat,
+                                     const LogicalType &arg_type, const LogicalType &param_type) {
+	bool uses_variable = false;
+	for (auto &var : sig.GetVariables()) {
+		uses_variable = uses_variable || pat.Contains(var.GetName());
 	}
+	if (!uses_variable) {
+		return false;
+	}
+	LogicalType promoted;
+	return LogicalType::TryGetMaxLogicalType(cache.GetContext(), arg_type, param_type, promoted, nullptr,
+	                                         PromotionPolicy::NormalizeLiterals(false)) &&
+	       promoted == param_type;
+}
 
+//! Prototype of a simpler Match. TODO: packs, type parameters by name, coercion, explicit casts, the full rank
+static Result<FunctionBinding, MatchFailure> Bind(TypeCache &cache, const FunctionSignature &sig,
+                                                  ArgumentLayout layout) {
 	// Initialize all variables
 	VariableBindings bindings;
 	for (auto &var : sig.GetVariables()) {
@@ -1301,49 +1469,134 @@ static bool Bind(TypeCache &cache, const FunctionSignature &sig, const FunctionC
 		}
 	}
 
-	// Step 1: Collect variables
-	for (auto &arg : layout->args) {
-		auto &param = sig.GetParameter(arg.GetParameter());
-
-		const auto &pat = param.GetTypeName();
-		const auto &typ = arg.GetType();
-
-		// Otherwise, match the type against the pattern and bind the variables
-		CollectPatternBindings(pat, Value::TYPE(typ), bindings);
+	// Step 1: Match the arguments against the patterns and collect the candidates of the variables
+	for (auto &arg : layout.arguments) {
+		auto &pat = sig.GetParameter(arg.parameter_index).GetTypeName();
+		CollectPatternBindings(pat, Value::TYPE(arg.type), bindings);
 	}
 
 	// Step 2: Now resolve the final variables
 	identifier_map_t<Value> variables;
-	if (!UnifyTypes(cache, bindings, variables) || !UnifyVariables(bindings, variables)) {
+	if (auto failure = UnifyTypes(cache, sig, bindings, variables)) {
+		return Err(std::move(*failure));
+	}
+	if (auto failure = UnifyVariables(bindings, variables)) {
+		return Err(std::move(*failure));
+	}
+
+	// Step 3: Construct the final types from the patterns and variables, and cast the arguments to them
+	FunctionRank rank;
+	optional<FunctionMismatch::IncompatibleArgument> mismatch;
+	idx_t mismatch_count = 0;
+	for (auto &arg : layout.arguments) {
+		auto &pat = sig.GetParameter(arg.parameter_index).GetTypeName();
+
+		optional<LogicalType> param_type;
+		if (pat.IsBuiltinType(LogicalTypeId::ANY)) {
+			// ANY takes the type of its argument
+			param_type = LogicalType::NormalizeType(arg.type);
+		} else {
+			auto resolved = SubstitutePattern(pat, cache, variables);
+			if (resolved && resolved->type().id() == LogicalTypeId::TYPE) {
+				param_type = TypeValue::GetType(*resolved);
+			}
+		}
+
+		optional<int64_t> cost;
+		if (param_type && (arg.IsDefaultArgument() || arg.type.id() == LogicalTypeId::UNKNOWN)) {
+			// A default and an unresolved parameter only need a type
+			cost = 0;
+		} else if (param_type) {
+			cost = ImplicitCastCost(cache.GetContext(), arg.type, *param_type);
+			if (!cost && IsPassedToVariableLegacy(cache, sig, pat, arg.type, *param_type)) {
+				cost = 0;
+			}
+		}
+
+		if (!cost) {
+			if (!mismatch) {
+				// The first argument that cannot be passed is reported
+				mismatch = FunctionMismatch::IncompatibleArgument {
+				    arg.argument_index.GetIndex(), arg.parameter_index, param_type ? *param_type : LogicalType(), true};
+			}
+			mismatch_count++;
+			continue;
+		}
+		if (!arg.IsDefaultArgument()) {
+			rank.cast_cost += static_cast<idx_t>(*cost);
+		}
+		arg.type = std::move(*param_type);
+	}
+	if (mismatch) {
+		return Err(MatchFailure {mismatch_count, std::move(*mismatch)});
+	}
+
+	FunctionBinding binding;
+	binding.rank = rank;
+	for (auto &[name, value] : variables) {
+		if (value.type().id() == LogicalTypeId::TYPE) {
+			binding.variables.determined.emplace(name, FunctionVariable(TypeValue::GetType(value)));
+		} else {
+			binding.variables.determined.emplace(name, FunctionVariable(value));
+		}
+	}
+	binding.layout = std::move(layout);
+	return std::move(binding);
+}
+
+Result<FunctionBinding, MatchFailure> OverloadMatcher::MatchSimple() const {
+	auto layout = Layout();
+	if (!layout) {
+		return Err(std::move(layout.GetError()));
+	}
+	return Bind(cache, signature, std::move(*layout));
+}
+
+//! Whether the prototype can match the signature yet
+static bool SupportsMatchSimple(const FunctionSignature &sig) {
+	if (sig.GetArgsIndex().IsValid() || sig.GetKwargsIndex().IsValid()) {
 		return false;
 	}
-
-	// Step 3: Construct the final types from the patterns and variables
-	vector<LogicalType> results;
-	for (auto &arg : layout->args) {
-		auto &param = sig.GetParameter(arg.GetParameter());
-		auto resolved = SubstitutePattern(param.GetTypeName(), cache, variables);
-
-		if (!resolved) {
-			// Failed to construct the pattern!
-			// TODO! throw!
+	for (auto &var : sig.GetVariables()) {
+		if (var.IsPack()) {
+			return false;
 		}
-
-		if (resolved->type().id() != LogicalTypeId::TYPE) {
-			// TODO! throw! (this pattern did not resolve to a type)
-		}
-		auto param_type = TypeValue::GetType(*resolved);
-
-		auto cost = ImplicitCastCost(cache.GetContext(), arg.GetType(), param_type);
-		if (!cost) {
-			// Failed to cast!
-			// TODO: throw!
-		}
-
-		results.push_back(param_type);
 	}
+	return true;
+}
 
-	return results;
+//! Print where the prototype disagrees with Match: whether the call matches, and the types the arguments are passed as
+static void CompareMatchSimple(const OverloadMatcher &matcher, const SimpleFunction &function,
+                               const FunctionCallArguments &call,
+                               const Result<FunctionBinding, MatchFailure> &expected) {
+	string difference;
+	try {
+		auto actual = matcher.MatchSimple();
+		if (expected.IsOk() != actual.IsOk()) {
+			difference = expected.IsOk() ? "Match binds, MatchSimple does not" : "MatchSimple binds, Match does not";
+		} else if (expected.IsOk()) {
+			auto &expected_arguments = expected.GetValue().layout.arguments;
+			auto &actual_arguments = actual.GetValue().layout.arguments;
+			for (idx_t i = 0; i < expected_arguments.size(); i++) {
+				if (expected_arguments[i].type != actual_arguments[i].type) {
+					difference += StringUtil::Format("%sargument %llu is passed as %s, MatchSimple passes %s",
+					                                 difference.empty() ? "" : "; ", i,
+					                                 expected_arguments[i].type.ToString(),
+					                                 actual_arguments[i].type.ToString());
+				}
+			}
+		}
+	} catch (std::exception &ex) {
+		difference = "MatchSimple throws: " + string(ex.what());
+	}
+	if (difference.empty()) {
+		return;
+	}
+	string arguments;
+	for (idx_t i = 0; i < call.GetArgumentCount(); i++) {
+		arguments += (i == 0 ? "" : ", ") + call.GetArgument(i).type.ToString();
+	}
+	Printer::Print("MATCH_SIMPLE_DIFF\t" + function.ToString() + "\t(" + arguments + ")\t" + difference);
 }
 
 Result<FunctionBinding, FunctionMismatch>
@@ -1354,6 +1607,9 @@ FunctionBinder::MatchOverload(TypeCache &cache, idx_t overload, shared_ptr<const
 	const auto &sig = function->GetSignature();
 	OverloadMatcher matcher(cache, sig, call, explicit_casts, decimal_width_limit);
 	auto binding = matcher.Match();
+	if (!explicit_casts && SupportsMatchSimple(sig)) {
+		CompareMatchSimple(matcher, *function, call, binding);
+	}
 	if (!binding) {
 		auto &failure = binding.GetError();
 		return Err(FunctionMismatch(overload, std::move(function), failure.distance, std::move(failure.reason)));
