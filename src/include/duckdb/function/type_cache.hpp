@@ -28,14 +28,18 @@ public:
 	optional_ptr<ClientContext> GetContext() const {
 		return context;
 	}
-	//! The type of the given name, constructed from the arguments. Without a ClientContext only the built-in types
-	//! are found. Returns INVALID if there is no type of that name
-	LogicalType Construct(const Identifier &name, const vector<TypeArgument> &arguments);
+	//! The type of the given name, constructed from the arguments, within the limit of the DECIMAL widths if one is
+	//! given, else within the max_decimal_width setting. Without a ClientContext only the built-in types are found.
+	//! Returns INVALID if there is no type of that name
+	LogicalType Construct(const Identifier &name, const vector<TypeArgument> &arguments,
+	                      optional_ptr<const DecimalWidthLimit> decimal_width_limit = nullptr);
 
 private:
 	struct Entry {
 		Identifier name;
 		vector<TypeArgument> arguments;
+		//! The limit of the DECIMAL widths the type was constructed within, 0 for the setting
+		uint32_t decimal_width_limit;
 		LogicalType type;
 	};
 

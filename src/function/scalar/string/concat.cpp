@@ -355,16 +355,27 @@ unique_ptr<BaseStatistics> ConcatStats(ClientContext &context, FunctionStatistic
 
 } // namespace
 
-ScalarFunction ListConcatFun::GetFunction() {
-	// every argument is a list of its own type: the type the lists are concatenated as is set in the binder function
-	auto fun = ScalarFunction(FunctionSignature()
-	                              .AddPack("T")
-	                              .AddArgs("args", TypePattern::EXPAND(TypePattern::LIST(TypePattern::VARIABLE("T"))))
-	                              .SetReturnType(ReturnType::ANY(ConcatReturnType<ConcatKind::LIST_CONCAT>)),
-	                          ConcatFunction, BindConcatFunction, ListConcatStats);
-	fun.SetNullHandling(FunctionNullHandling::SPECIAL_HANDLING);
-	fun.SetInitStateCallback(InitConcatState);
-	return fun;
+ScalarFunctionSet ListConcatFun::GetFunctions() {
+	ScalarFunctionSet set("list_concat");
+
+	// Overload for 0 arguments: there is nothing to concatenate, the result is the empty string as for concat
+	ScalarFunction empty_fun({}, LogicalType::VARCHAR, ConcatFunction, BindConcatFunction);
+	empty_fun.SetInitStateCallback(InitConcatState);
+	set.AddFunction(empty_fun);
+
+	// Overload for 1 + N lists, which are concatenated as lists of the type their elements unify into
+	auto list_type = TypePattern::LIST(TypePattern::VARIABLE("T"));
+	ScalarFunction list_fun(FunctionSignature()
+	                            .AddVariable("T")
+	                            .AddPositionalOnly("list", list_type)
+	                            .AddArgs("args", list_type)
+	                            .SetReturnType(list_type),
+	                        ConcatFunction, BindConcatFunction, ListConcatStats);
+	list_fun.SetNullHandling(FunctionNullHandling::SPECIAL_HANDLING);
+	list_fun.SetInitStateCallback(InitConcatState);
+	set.AddFunction(list_fun);
+
+	return set;
 }
 
 // the concat operator and concat function have different behavior regarding NULLs

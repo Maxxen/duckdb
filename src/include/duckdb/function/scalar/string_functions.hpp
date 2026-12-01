@@ -74,7 +74,7 @@ struct ListConcatFun {
 	static constexpr const char *Example = "list_concat([2, 3], [4, 5, 6], [7])";
 	static constexpr const char *Categories = "list";
 
-	static ScalarFunction GetFunction();
+	static ScalarFunctionSet GetFunctions();
 };
 
 struct ListCatFun {

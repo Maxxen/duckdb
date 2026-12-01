@@ -957,7 +957,13 @@ ScalarFunctionSet OperatorAddFun::GetFunctions() {
 	add.AddFunction(AddFunction::GetFunction(LogicalType::DATE, LogicalType::TIME_TZ));
 
 	// we can add lists together
-	add.AddFunction(ListConcatFun::GetFunction());
+	auto list_concat = ListConcatFun::GetFunctions();
+	for (idx_t i = 0; i < list_concat.GetOverloadCount(); i++) {
+		auto &overload = *list_concat.GetFunctionByOffset(i);
+		if (overload.GetSignature().GetParameterCount() > 0) {
+			add.AddFunction(overload);
+		}
+	}
 
 	// we can add bignums together
 	add.AddFunction(AddFunction::GetFunction(LogicalType::BIGNUM, LogicalType::BIGNUM));

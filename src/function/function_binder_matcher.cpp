@@ -678,10 +678,12 @@ struct Generality {
 //! What a pattern stands for with the variables as they are unified: a type, as a TYPE value, or a value for a value
 //! variable or a literal - nothing if no type can be made of it, or with "strict" the error that says why. Inside
 //! the pattern of an expansion, "expansion" is that expansion and "member" the member its packs stand for. If asked
-//! for, "generality" counts what the variables stand for
+//! for, "generality" counts what the variables stand for. The types are constructed within the limit of the
+//! DECIMAL widths, if one is given
 static optional<Value> Substitute(const TypePattern &pat, TypeCache &cache, const vector<optional<Value>> &resolved,
                                   optional_ptr<const TypePatternExpansion> expansion = nullptr, idx_t member = 0,
-                                  bool strict = false, optional_ptr<Generality> generality = nullptr) {
+                                  bool strict = false, optional_ptr<Generality> generality = nullptr,
+                                  optional_ptr<const DecimalWidthLimit> decimal_width_limit = nullptr) {
 	auto substitute_variable = [&](Value value, bool is_unconstrained) {
 		if (generality) {
 			generality->Add(value, is_unconstrained);
@@ -755,7 +757,8 @@ static optional<Value> Substitute(const TypePattern &pat, TypeCache &cache, cons
 	bool has_all_parts = true;
 	for (auto &[label, part] : pat_typ.parts) {
 		if (part.GetKind() != TypePattern::Kind::EXPANSION) {
-			auto bound_part = Substitute(part, cache, resolved, expansion, member, strict, generality);
+			auto bound_part =
+			    Substitute(part, cache, resolved, expansion, member, strict, generality, decimal_width_limit);
 			if (!bound_part && !generality) {
 				return {};
 			}
@@ -790,7 +793,8 @@ static optional<Value> Substitute(const TypePattern &pat, TypeCache &cache, cons
 		const auto pack = TypeValue::GetType(*resolved[exp.packs[0]]);
 		const bool is_named = exp.kind == TypePatternExpansion::ExpansionKind::NAMED;
 		for (idx_t member_idx = 0; member_idx < pack.GetParameterCount(); member_idx++) {
-			auto bound_member = Substitute(exp.pattern, cache, resolved, exp, member_idx, strict, generality);
+			auto bound_member =
+			    Substitute(exp.pattern, cache, resolved, exp, member_idx, strict, generality, decimal_width_limit);
 			if (!bound_member && !generality) {
 				return {};
 			}
@@ -810,7 +814,7 @@ static optional<Value> Substitute(const TypePattern &pat, TypeCache &cache, cons
 	// Make the type! A constructor that does not take the parts makes none
 	LogicalType result;
 	try {
-		result = cache.Construct(pat_typ.name, arguments);
+		result = cache.Construct(pat_typ.name, arguments, decimal_width_limit);
 	} catch (const Exception &ex) {
 		const auto error_type = ErrorData(ex).Type();
 		if (strict || (error_type != ExceptionType::BINDER && error_type != ExceptionType::INVALID_INPUT)) {
@@ -912,6 +916,24 @@ static Result<FunctionBinding, MatchFailure> BindArguments(TypeCache &cache, con
 	}
 	auto &resolved = *unified;
 
+	// The limit bounds the DECIMAL widths the call constructs, not the ones its arguments have: a type that is made
+	// of what the arguments bind is at most as wide as the widest of them
+	uint32_t max_input_width = 0;
+	for (auto &argument : arguments) {
+		TypeVisitor::Contains(argument.type, [&](const LogicalType &type) {
+			if (type.id() == LogicalTypeId::DECIMAL) {
+				max_input_width = MaxValue(max_input_width, DecimalType::GetWidth(type));
+			}
+			return false;
+		});
+	}
+	const auto width_limit =
+	    decimal_width_limit ? *decimal_width_limit : DecimalWidthLimit::FromSetting(cache.GetContext());
+	const DecimalWidthLimit input_width_limit(width_limit.ResultWidth(max_input_width), width_limit.hint);
+	const auto parameter_width_limit =
+	    max_input_width > width_limit.width ? optional_ptr<const DecimalWidthLimit>(&input_width_limit)
+	                                        : decimal_width_limit;
+
 	// Step 3: Construct the final types from the patterns and variables, and cast the arguments to them
 	FunctionRank rank;
 	bool has_unknown_argument = false;
@@ -938,7 +960,8 @@ static Result<FunctionBinding, MatchFailure> BindArguments(TypeCache &cache, con
 				if (is_expansion) {
 					expansion = pat.Cast<TypePatternExpansion>();
 				}
-				auto substituted = Substitute(arg_pat, cache, resolved, expansion, i - begin, false, generality);
+				auto substituted = Substitute(arg_pat, cache, resolved, expansion, i - begin, false, generality,
+				                              parameter_width_limit);
 				if (substituted && substituted->type().id() == LogicalTypeId::TYPE) {
 					param_type = TypeValue::GetType(*substituted);
 				}

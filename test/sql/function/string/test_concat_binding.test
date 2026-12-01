@@ -53,7 +53,7 @@ Binder Error: Cannot concatenate types INTEGER[] and VARCHAR
 statement error
 SELECT list_concat([1, 2], ['3', '4'])
 ----
-Binder Error: Cannot concatenate lists of types INTEGER[] and VARCHAR[]
+Cannot deduce template type 'T'
 
 statement error
 SELECT list_concat([1, 2], 4)

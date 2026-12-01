@@ -83,7 +83,10 @@ static hash_t HashArgument(const TypeArgument &argument) {
 	return CombineOrdered(hash, Hash<uint8_t>(static_cast<uint8_t>(value.type().id())));
 }
 
-LogicalType TypeCache::Construct(const Identifier &name, const vector<TypeArgument> &arguments) {
+LogicalType TypeCache::Construct(const Identifier &name, const vector<TypeArgument> &arguments,
+                                 optional_ptr<const DecimalWidthLimit> decimal_width_limit) {
+	// a type that is constructed within one limit is not the answer within another
+	const uint32_t limit_width = decimal_width_limit ? decimal_width_limit->width : 0;
 	hash_t hash = name.Hash();
 	for (auto &argument : arguments) {
 		hash = CombineOrdered(hash, HashArgument(argument));
@@ -91,7 +94,8 @@ LogicalType TypeCache::Construct(const Identifier &name, const vector<TypeArgume
 	auto constructed = entries.find(hash);
 	if (constructed != entries.end()) {
 		for (auto &entry : constructed->second) {
-			if (!(entry.name == name) || entry.arguments.size() != arguments.size()) {
+			if (!(entry.name == name) || entry.arguments.size() != arguments.size() ||
+			    entry.decimal_width_limit != limit_width) {
 				continue;
 			}
 			bool same_arguments = true;
@@ -108,7 +112,7 @@ LogicalType TypeCache::Construct(const Identifier &name, const vector<TypeArgume
 	if (context) {
 		auto entry = Catalog::GetEntry<TypeCatalogEntry>(*context, QualifiedName(name), OnEntryNotFound::RETURN_NULL);
 		if (entry) {
-			type = entry->constructors.Bind(context, entry->user_type, arguments);
+			type = entry->constructors.Bind(context, entry->user_type, arguments, QueryLocation(), decimal_width_limit);
 		}
 	} else {
 		// without a context only the built-in types are found
@@ -119,7 +123,7 @@ LogicalType TypeCache::Construct(const Identifier &name, const vector<TypeArgume
 		type = DefaultTypeGenerator::TryDefaultBind(name.GetIdentifierName(), parameters);
 	}
 	if (type.id() != LogicalTypeId::INVALID) {
-		entries[hash].push_back(Entry {name, arguments, type});
+		entries[hash].push_back(Entry {name, arguments, limit_width, type});
 	}
 	return type;
 }

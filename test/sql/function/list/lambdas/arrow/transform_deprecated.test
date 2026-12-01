@@ -126,7 +126,7 @@ SELECT list_transform([[1], [2], [3]], x -> list_concat(list_transform(x, y -> y
 statement error
 SELECT list_transform([[1], [4], NULL, [1], [8]], x -> list_concat(list_transform(x, y -> CASE WHEN y > 1 THEN 'yay' ELSE 'nay' END), x))
 ----
-an explicit cast is required
+Cannot deduce template type 'T'
 
 query I
 SELECT list_transform([[1], [4], NULL, [1], [8]], x -> list_concat(list_transform(x, y -> CASE WHEN y > 1 THEN 'yay' ELSE 'nay' END), x::VARCHAR[]))
