@@ -53,17 +53,17 @@ select list_concat([1]::INT[1], [2, 3]::INT[2]);
 ----
 [1, 2, 3]
 
-# [duckdb-fuzzer/#4296] When args are all NULL return NULL
+# [duckdb-fuzzer/#4296] NULL arguments only
 
 query I
 SELECT list_concat(NULL)
 ----
-NULL
+[]
 
 query I
 SELECT list_concat(NULL, NULL)
 ----
-NULL
+[]
 
 # test operator
 

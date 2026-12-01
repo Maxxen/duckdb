@@ -111,10 +111,12 @@ struct ArgumentLayout {
 //!    of the tuple, a struct passed to STRUCT(**KV) that KV is its fields. Only a type of the kind of the name has
 //!    them: a struct with names says nothing about TUPLE(*T) and cannot be passed to it, nor a tuple to
 //!    STRUCT(**KV), like a list. A struct or a tuple that has no parts says the pack of no elements for either:
-//!    it is cast to the other kind, which costs 1, so an overload of its own kind is preferred. A NULL, an
-//!    unresolved parameter and a string literal bind no pack: a pack that nothing else is passed as is not
-//!    determined, like a value variable that no argument binds. A pack that the type of a variadic
-//!    parameter expands is the arguments it receives, one element each: for row(*args *T), T is their types, a
+//!    it is cast to the other kind, which costs 1, so an overload of its own kind is preferred. A NULL has no
+//!    members: it leaves the pack to the other arguments, and the pack is empty if only NULLs are passed as it -
+//!    as a type variable is then the type of a NULL. An unresolved parameter and a string literal bind no pack:
+//!    a pack that nothing else is passed as is not determined, like a value variable that no argument binds. A
+//!    pack that the type of a variadic parameter expands is the arguments it receives, one element each: for
+//!    row(*args *T), T is their types, a
 //!    literal as its type and a NULL as the type of a NULL, and for struct_pack(**kwargs **KV) each with the name
 //!    of its argument as its label. Where a pattern is expanded, every argument is matched against the pattern and
 //!    the element is what it says the pack is there: for list_zip(*lists *(T[])), T is the element types of the
@@ -142,8 +144,10 @@ struct ArgumentLayout {
 //!      which is that type whatever the other arguments are.
 //!    - A NULL and an unresolved parameter are passed as the type of the parameter. If that type cannot be made
 //!      because a variable is not determined, a NULL is passed as it is, an unresolved parameter leaves the call
-//!      unresolved, and no other argument can be passed: a string literal is no STRUCT(**KV). An argument that
-//!      fits a type that the constructor does not make is passed as it is as well: it is that type already.
+//!      unresolved, and no other argument can be passed: a string literal is no STRUCT(**KV). The type is
+//!      constructed of the parts the arguments bind: a type roundtrips through its constructor, and an argument
+//!      of a type that the constructor does not make, e.g. a DECIMAL wider than the session allows, cannot be
+//!      passed.
 //!    - A parameter that is declared as ANY takes the type of its argument.
 //!    An overload is not a candidate if no argument says what a variable is: an argument that has no parts for the
 //!    type of its parameter cannot be passed. The type the overload returns is made of the variables: an

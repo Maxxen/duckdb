@@ -137,9 +137,9 @@ static Result<ArgumentLayout, MatchFailure> GetLayout(const FunctionSignature &s
 //===--------------------------------------------------------------------===//
 //! The parts that a type has where a type of the kind of the pattern is declared: the width and scale of
 //! DECIMAL(10,0) for an INTEGER passed as a DECIMAL(W, S), the element type for an array passed as a list. A NULL
-//! and an unresolved parameter have no parts of their own: every part of the pattern takes them, and they bind no
-//! pack. A string literal has no parts: it binds nothing, and is cast to the type the other arguments determine.
-//! Nothing is constructed - nullopt if it is not passed as one
+//! and an unresolved parameter have no parts of their own: every part of the pattern takes them, and they have no
+//! members for a pack. A string literal has no parts: it binds nothing, and is cast to the type the other arguments
+//! determine. Nothing is constructed - nullopt if it is not passed as one
 static optional<child_list_t<Value>> CoerceToKindOf(const TypePatternType &pat, const LogicalType &type) {
 	if (pat.parts.empty()) {
 		return nullopt;
@@ -148,11 +148,10 @@ static optional<child_list_t<Value>> CoerceToKindOf(const TypePatternType &pat, 
 	child_list_t<Value> parts;
 	if (IsUntyped(type)) {
 		for (auto &part : pat.parts) {
-			if (part.second.GetKind() == TypePattern::Kind::EXPANSION) {
-				// It has no members for a pack: the pack is not bound
-				return nullopt;
+			if (part.second.GetKind() != TypePattern::Kind::EXPANSION) {
+				// It has no members for a pack, see Collect
+				parts.emplace_back(part.first, Value::TYPE(type));
 			}
-			parts.emplace_back(part.first, Value::TYPE(type));
 		}
 		return parts;
 	}
@@ -251,13 +250,18 @@ class RootResolver : public VariableResolver {
 public:
 	RootResolver(const FunctionSignature &sig_p, idx_t argument_count)
 	    : sig(sig_p), candidates(sig_p.GetVariables().size()), pack_candidates(sig_p.GetVariables().size()),
-	      has_literal_mismatch(argument_count, false), binds_type_variable(argument_count, false) {
+	      null_packs(sig_p.GetVariables().size(), false), has_literal_mismatch(argument_count, false),
+	      binds_type_variable(argument_count, false) {
 	}
 
 	void ResolveVariable(idx_t variable, const Value &part) override {
 		auto &declaration = sig.GetVariables()[variable];
 		if (declaration.IsPack()) {
-			// A pack is bound to its members, see ResolvePack
+			// A pack is bound to its members, see ResolvePack. A NULL that is passed as the whole pack is a
+			// candidate of its own: the type of a NULL, as for a type variable
+			const bool is_null_type = part.type().id() == LogicalTypeId::TYPE && !part.IsNull() &&
+			                          TypeValue::GetType(part).id() == LogicalTypeId::SQLNULL;
+			null_packs[variable] = null_packs[variable] || is_null_type;
 			return;
 		}
 		const bool is_type = part.type().id() == LogicalTypeId::TYPE;
@@ -300,6 +304,8 @@ public:
 	vector<vector<VariableCandidate>> candidates;
 	//! The same for the packs: every candidate is a whole pack
 	vector<vector<child_list_t<Value>>> pack_candidates;
+	//! The packs that have the type of a NULL as a candidate: it gives way to any other candidate
+	vector<bool> null_packs;
 	//! The arguments that do not have a value their pattern gives
 	vector<bool> has_literal_mismatch;
 	//! The arguments that bind a type variable
@@ -416,39 +422,53 @@ static void Collect(const TypePattern &pat, const Value &arg, VariableResolver &
 			return;
 		}
 
-		auto typ_parts_next = typ_parts.begin();
-		auto typ_parts_end = typ_parts.end();
+		// The parts of the type are paired with the parts of the pattern as arguments are with the parameters of a
+		// function. A part without a label takes the part at its position, a part with a label - these follow the
+		// ones without - the part of that label, and an expansion, which is the last part, the parts the others leave
+		vector<Value> taken_parts;
+		for (idx_t part_idx = 0; part_idx < fixed_count; part_idx++) {
+			auto &label = pat_parts[part_idx].first;
+			auto entry = label.empty() ? typ_parts.begin()
+			                           : std::find_if(typ_parts.begin(), typ_parts.end(), [&](const auto &typ_part) {
+				                             return typ_part.first == label;
+			                             });
+			if (entry == typ_parts.end()) {
+				// Mismatch! The type has no part of the label: nothing is bound
+				return;
+			}
+			taken_parts.push_back(std::move(entry->second));
+			typ_parts.erase(entry);
+		}
 
-		for (auto &[pat_label, pat_part] : pat_parts) {
-			if (pat_part.GetKind() == TypePattern::Kind::EXPANSION) {
-				// D_ASSERT this was the last pattern
-				// Gobble up all the remaining argument parts
-				auto &exp = pat_part.Cast<TypePatternExpansion>();
-
-				PackResolver pack_resolver(resolver, exp.packs);
-				while (typ_parts_next != typ_parts_end) {
-					auto &[typ_label, typ_part] = *typ_parts_next++;
-					pack_resolver.NextMember(typ_label);
-					Collect(exp.pattern, typ_part, pack_resolver);
-				}
-				// Now resolve the collected packs
-				pack_resolver.Finish();
-
-			} else {
-				if (typ_parts_next == typ_parts_end) {
-					// Mismatch! The type has fewer parts than the pattern
-					return;
-				}
-				// Consume the next part
-				auto &[typ_label, typ_part] = *typ_parts_next++;
-				if (pat_part.GetKind() != TypePattern::Kind::LITERAL) {
-					Collect(pat_part, typ_part, resolver);
-				} else if (arg_typ.GetName() == pat_typ.name &&
-				           !Value::NotDistinctFrom(pat_part.Cast<TypePatternLiteral>().literal.ToValue(), typ_part)) {
-					// A value the pattern gives: a type of its kind has that value
-					resolver.MismatchLiteral();
+		for (idx_t part_idx = 0; part_idx < fixed_count; part_idx++) {
+			auto &pat_part = pat_parts[part_idx].second;
+			auto &typ_part = taken_parts[part_idx];
+			if (pat_part.GetKind() != TypePattern::Kind::LITERAL) {
+				Collect(pat_part, typ_part, resolver);
+			} else if (arg_typ.GetName() == pat_typ.name &&
+			           !Value::NotDistinctFrom(pat_part.Cast<TypePatternLiteral>().literal.ToValue(), typ_part)) {
+				// A value the pattern gives: a type of its kind has that value
+				resolver.MismatchLiteral();
+			}
+		}
+		if (has_expansion && IsUntyped(arg_typ)) {
+			// A NULL has no members: the pack is bound to the type of a NULL, like a type variable. An unresolved
+			// parameter binds nothing
+			auto &exp = pat_parts.back().second.Cast<TypePatternExpansion>();
+			for (auto &pack : exp.packs) {
+				if (arg_typ.id() == LogicalTypeId::SQLNULL) {
+					resolver.ResolveVariable(pack, typ_value);
 				}
 			}
+		} else if (has_expansion) {
+			auto &exp = pat_parts.back().second.Cast<TypePatternExpansion>();
+			PackResolver pack_resolver(resolver, exp.packs);
+			for (auto &[typ_label, typ_part] : typ_parts) {
+				pack_resolver.NextMember(typ_label);
+				Collect(exp.pattern, typ_part, pack_resolver);
+			}
+			// Now resolve the collected packs
+			pack_resolver.Finish();
 		}
 	} break;
 	case TypePattern::Kind::EXPANSION: {
@@ -504,6 +524,14 @@ static Result<vector<optional<Value>>, MatchFailure> Unify(const TypeCache &cach
 
 		if (variable.IsPack()) {
 			auto &packs = root.pack_candidates[variable_idx];
+			const bool is_named = variable.GetMultiplicity() == TypeVariable::Multiplicity::NAMED_PACK;
+			if (packs.empty() && root.null_packs[variable_idx]) {
+				// The type of a NULL is the only candidate: the pack is empty. With other candidates it is ignored,
+				// as a type variable takes the other type in the promotion
+				resolved.push_back(Value::TYPE(is_named ? LogicalType::STRUCT(child_list_t<LogicalType>())
+				                                        : LogicalType::TUPLE(vector<LogicalType>())));
+				continue;
+			}
 			if (packs.empty()) {
 				// No argument binds the pack: it is not determined
 				resolved.emplace_back();
@@ -533,7 +561,7 @@ static Result<vector<optional<Value>>, MatchFailure> Unify(const TypeCache &cach
 				members.emplace_back(label, LogicalType::NormalizeType(type));
 			}
 			// A pack is the tuple of its members - the struct, for a named pack
-			if (variable.GetMultiplicity() == TypeVariable::Multiplicity::NAMED_PACK) {
+			if (is_named) {
 				resolved.push_back(Value::TYPE(LogicalType::STRUCT(std::move(members))));
 			} else {
 				vector<LogicalType> types;

@@ -249,6 +249,16 @@ TypePattern::TypePattern(Literal literal) : node(make_shared_ptr<const TypePatte
 }
 
 TypePattern TypePattern::LABELLED(Identifier name, child_list_t<TypePattern> parts) {
+	// As the parameters of a function: the parts that are taken by position come before the ones taken by label
+	bool has_label = false;
+	for (auto &part : parts) {
+		const bool is_expansion = part.second.GetKind() == Kind::EXPANSION;
+		if (has_label && part.first.empty() && !is_expansion) {
+			throw InternalException("A part without a label follows a labelled part in the type pattern of %s",
+			                        name.GetIdentifierName());
+		}
+		has_label = has_label || !part.first.empty();
+	}
 	return TypePattern(NameWithParts(std::move(name), std::move(parts)));
 }
 

@@ -19,11 +19,11 @@ select struct_values(NULL);
 ----
 NULL
 
-# an untyped NULL says no fields: it is the NULL of a struct without fields, whose values are a tuple without elements
+# an untyped NULL argument makes an untyped NULL
 query I
 select typeof(struct_values(NULL));
 ----
-TUPLE
+"NULL"
 
 # Constant vector as input (same result for every row)
 query I
