@@ -317,16 +317,42 @@ string TypeVariable::ToString() const {
 	auto declared = DeclaredUse(*this).ToString();
 	switch (kind) {
 	case Kind::INTEGER:
-		return declared + ": INTEGER";
+		declared += ": INTEGER";
+		break;
 	case Kind::STRING:
-		return declared + ": STRING";
+		declared += ": STRING";
+		break;
 	default:
+		break;
+	}
+	if (!default_value) {
 		return declared;
 	}
+	if (IsValue()) {
+		return declared + " = " + default_value->ToString();
+	}
+	return declared + " = " + TypeValue::GetType(*default_value).ToString();
+}
+
+//! Whether two variables have the same default, or both have none
+static bool IsSameDefault(const TypeVariable &left, const TypeVariable &right) {
+	auto &left_default = left.GetDefault();
+	auto &right_default = right.GetDefault();
+	if (!left_default || !right_default) {
+		return !left_default && !right_default;
+	}
+	if (left.IsValue() != right.IsValue()) {
+		return false;
+	}
+	if (left.IsValue()) {
+		return Value::NotDistinctFrom(*left_default, *right_default);
+	}
+	return TypeValue::GetType(*left_default) == TypeValue::GetType(*right_default);
 }
 
 bool TypeVariable::operator==(const TypeVariable &other) const {
-	return name == other.name && kind == other.kind && multiplicity == other.multiplicity;
+	return name == other.name && kind == other.kind && multiplicity == other.multiplicity &&
+	       IsSameDefault(*this, other);
 }
 
 bool TypeVariable::operator!=(const TypeVariable &other) const {
@@ -392,6 +418,38 @@ FunctionSignature &FunctionSignature::AddPack(Identifier name) {
 
 FunctionSignature &FunctionSignature::AddNamedPack(Identifier name) {
 	return DeclareVariable(std::move(name), TypeVariable::Kind::TYPE, TypeVariable::Multiplicity::NAMED_PACK);
+}
+
+//! The variable of a signature that is given a default: a pack has none
+static TypeVariable &GetVariableForDefault(vector<TypeVariable> &variables, const Identifier &name) {
+	for (auto &variable : variables) {
+		if (variable.GetName() != name) {
+			continue;
+		}
+		if (variable.IsPack()) {
+			throw InternalException("Pack %s cannot have a default", name.GetIdentifierName());
+		}
+		return variable;
+	}
+	throw InternalException("The signature declares no variable %s", name.GetIdentifierName());
+}
+
+FunctionSignature &FunctionSignature::SetVariableDefault(const Identifier &name, LogicalType type) {
+	auto &variable = GetVariableForDefault(variables, name);
+	if (variable.IsValue()) {
+		throw InternalException("Variable %s stands for a value: its default is no type", name.GetIdentifierName());
+	}
+	variable.default_value = Value::TYPE(type);
+	return *this;
+}
+
+FunctionSignature &FunctionSignature::SetVariableDefault(const Identifier &name, Value value) {
+	auto &variable = GetVariableForDefault(variables, name);
+	if (!variable.IsValue() || value.IsNull()) {
+		throw InternalException("The default of variable %s has to be a value", name.GetIdentifierName());
+	}
+	variable.default_value = std::move(value);
+	return *this;
 }
 
 //! The types of a signature hold the variables it declares by their index: a name of a type that is declared as a
@@ -833,13 +891,6 @@ void FunctionSignature::VerifyVariableUses() const {
 			                            param.ToString(), type.ToString(), is_named ? "**kwargs" : "*args");
 		}
 		uses[pack.GetName()]++;
-	}
-	// one argument says what a pack is - until the elements several arguments say are unified
-	for (auto &variable : variables) {
-		auto entry = uses.find(variable.GetName());
-		if (entry != uses.end() && entry->second > 1) {
-			throw InvalidInputException("Pack '%s' is used by the parameters more than once", variable.ToString());
-		}
 	}
 	if (return_type.IsType()) {
 		auto &type = return_type.GetTypeName();

@@ -101,12 +101,13 @@ struct ArgumentLayout {
 //!    says nothing: a MAP passed to T[] is not a list of its keys. A type variable is the promotion of the types
 //!    the arguments say it is, in the order of the arguments. A NULL and an unresolved parameter take the other
 //!    type in the promotion, wherever they are passed: [1, NULL, 2::TINYINT] is a TINYINT[] like [1, 2::TINYINT].
-//!    So a type variable is the type of a NULL if only NULLs are passed as it. The promoted type is then made
+//!    So a type variable is the type of a NULL if only NULLs are passed as it - or its default, if the signature
+//!    declares one. The promoted type is then made
 //!    final: a literal becomes its type, and a constrained variable has to be of its kind, which the type of a NULL
 //!    is for every kind. The kind is checked on the promoted type: an INTEGER by itself is not a T IS DECIMAL,
 //!    although it is passed to DECIMAL(W, S) as DECIMAL(10, 0), and it is passed with a DECIMAL as the decimal the
-//!    two promote to. A value variable is the one value the arguments say it is, and not
-//!    determined if none says one. A pack is the types the one argument that is passed as it has in its place, in
+//!    two promote to. A value variable is the one value the arguments say it is, and its default if none says one.
+//!    A pack is the types the one argument that is passed as it has in its place, in
 //!    their order, and for a named pack each with its label: a tuple passed to TUPLE(*T) says that T is the types
 //!    of the tuple, a struct passed to STRUCT(**KV) that KV is its fields. Only a type of the kind of the name has
 //!    them: a struct with names says nothing about TUPLE(*T) and cannot be passed to it, nor a tuple to
@@ -114,7 +115,7 @@ struct ArgumentLayout {
 //!    it is cast to the other kind, which costs 1, so an overload of its own kind is preferred. A NULL has no
 //!    members: it leaves the pack to the other arguments, and the pack is empty if only NULLs are passed as it -
 //!    as a type variable is then the type of a NULL. An unresolved parameter and a string literal bind no pack:
-//!    a pack that nothing else is passed as is not determined, like a value variable that no argument binds. A
+//!    a pack that nothing else is passed as is not determined. A pack has no default. A
 //!    pack that the type of a variadic parameter expands is the arguments it receives, one element each: for
 //!    row(*args *T), T is their types, a
 //!    literal as its type and a NULL as the type of a NULL, and for struct_pack(**kwargs **KV) each with the name
@@ -142,26 +143,25 @@ struct ArgumentLayout {
 //!      a constrained variable does not stand for cannot be passed as it.
 //!    - An argument has to cast implicitly to a type that uses no type variable (INTEGER, DECIMAL(W, S), FLOAT[N]),
 //!      which is that type whatever the other arguments are.
-//!    - A NULL and an unresolved parameter are passed as the type of the parameter. If that type cannot be made
-//!      because a variable is not determined, a NULL is passed as it is, an unresolved parameter leaves the call
-//!      unresolved, and no other argument can be passed: a string literal is no STRUCT(**KV). The type is
+//!    - A NULL and an unresolved parameter are passed as the type of the parameter. If the constructor does not
+//!      make that type, no argument can be passed. The type is
 //!      constructed of the parts the arguments bind: a type roundtrips through its constructor, and an argument
 //!      of a type that the constructor does not make, e.g. a DECIMAL wider than the session allows, cannot be
 //!      passed.
 //!    - A parameter that is declared as ANY takes the type of its argument.
-//!    An overload is not a candidate if no argument says what a variable is: an argument that has no parts for the
-//!    type of its parameter cannot be passed. The type the overload returns is made of the variables: an
-//!    overload is not a candidate either if the arguments do not determine a variable its return type uses, e.g.
-//!    FLOAT[N] where only NULLs are passed as it.
+//!    Every variable of the overload has to be determined, by an argument or by its default: an overload is not a
+//!    candidate if a variable is left open, e.g. FLOAT[N] where only NULLs are passed as it and N has no default,
+//!    or "*args T" without arguments. An argument that is passed as such a variable without saying what it is - one
+//!    that has no parts for the type of its parameter, like a string literal for STRUCT(**KV) - cannot be passed,
+//!    and is what the mismatch reports. The type the overload returns is made of the variables.
 //!
 //! 3. Rank. Every candidate has a rank of four numbers. Two candidates are compared number by number in the order
 //!    below, lower is better, and the first difference decides:
 //!    1. legacy_casts: the arguments whose cast is only implicit because of the old_implicit_casting setting.
 //!    2. cast_cost: the sum of the implicit cast costs of the arguments. An argument costs the implicit cast to
 //!       the type it is passed as - and nothing if it is cast explicitly (step 2) and there is no implicit cast to
-//!       that type. A NULL costs the cast of a NULL to the type it is passed as, or to the type the parameter
-//!       names if it is passed as it is. So an overload that takes the arguments as they are comes before one
-//!       they are cast for: an INTEGER is passed to T rather than to BIGINT.
+//!       that type. A NULL costs the cast of a NULL to the type it is passed as. So an overload that takes the
+//!       arguments as they are comes before one they are cast for: an INTEGER is passed to T rather than to BIGINT.
 //!    3. generality: of the overloads that cost the same, the most specific one - how much of the arguments the
 //!       overload leaves to its variables. For every argument, the sizes of what the variables in the type of its
 //!       parameter stand for. A value variable stands for one value and counts 1. A type variable counts the size
@@ -234,20 +234,20 @@ struct FunctionBinding {
 	//! The arguments the function is bound with
 	ArgumentLayout layout;
 	//! What the call resolves the variables of the overload to, by their index: a type variable is a type, as a TYPE
-	//! value, a value variable a value, and a pack the tuple of its members - the struct, for a named pack. A variable
-	//! that no argument binds is not determined, and has no value. The return type follows from them
-	vector<optional<Value>> variables;
+	//! value, a value variable a value, and a pack the tuple of its members - the struct, for a named pack. Every
+	//! variable is determined: by the arguments, or by its default. The return type follows from them
+	vector<Value> variables;
 
 	//! The type the call resolves a type variable of the overload to, by its name, or the tuple or struct of the
-	//! members of a pack - nothing if it is not determined
-	DUCKDB_API optional<LogicalType> TryGetTypeVariable(const Identifier &name) const;
-	//! The value the call resolves a value variable of the overload to, by its name - nothing if it is not determined
-	DUCKDB_API optional<Value> TryGetValueVariable(const Identifier &name) const;
+	//! members of a pack
+	DUCKDB_API LogicalType GetTypeVariable(const Identifier &name) const;
+	//! The value the call resolves a value variable of the overload to, by its name
+	DUCKDB_API Value GetValueVariable(const Identifier &name) const;
 
 private:
 	friend class FunctionBinder;
 	//! What the call resolves a variable of the overload to, by its name
-	const optional<Value> &GetVariable(const Identifier &name) const;
+	const Value &GetVariable(const Identifier &name) const;
 
 private:
 	idx_t overload = 0;

@@ -170,6 +170,11 @@ public:
 	auto IsPack() const -> bool {
 		return multiplicity != Multiplicity::SINGLE;
 	}
+	//! What the variable stands for if no argument of a call binds it: a type, as a TYPE value, or a value. Without
+	//! a default, a call that leaves the variable open does not match. A pack has none: it is then empty
+	auto GetDefault() const -> const optional<Value> & {
+		return default_value;
+	}
 
 	//! The variable as a signature declares it: "T", "N: INTEGER", "*T", "**KV"
 	DUCKDB_API string ToString() const;
@@ -177,9 +182,12 @@ public:
 	DUCKDB_API bool operator!=(const TypeVariable &other) const;
 
 private:
+	friend class FunctionSignature;
+
 	Identifier name;
 	Kind kind;
 	Multiplicity multiplicity;
+	optional<Value> default_value;
 };
 
 //! A constraint a signature declares on a type variable, written WHERE T IS STRUCT: the variable only stands for
@@ -545,6 +553,10 @@ public:
 	DUCKDB_API auto AddNamedPack(Identifier name) -> FunctionSignature &;
 	//! Constrains a type variable to types of a kind
 	DUCKDB_API auto AddConstraint(Identifier variable, LogicalTypeId kind) -> FunctionSignature &;
+	//! Gives a type variable a default: the type it stands for if no argument of a call binds it, or only NULLs do
+	DUCKDB_API auto SetVariableDefault(const Identifier &variable, LogicalType type) -> FunctionSignature &;
+	//! Gives a value variable a default: the value it stands for if no argument of a call binds it
+	DUCKDB_API auto SetVariableDefault(const Identifier &variable, Value value) -> FunctionSignature &;
 	//! Whether a type of this signature takes an argument of any type as it is: ANY, or an unconstrained type variable
 	DUCKDB_API bool AcceptsAnyType(const TypePattern &type) const;
 	//! Whether the signature declares a return type that is complete as it is: a type that uses none of the variables

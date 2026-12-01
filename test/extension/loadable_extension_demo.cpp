@@ -1250,10 +1250,11 @@ static void RegisterNamedArgumentFunction(ExtensionLoader &loader) {
 	}
 
 	// test_args_template(*args T, **kwargs T) -> VARCHAR
-	// All variadic arguments are unified to a single type.
+	// All variadic arguments are unified to a single type - the type of a NULL, if there are none.
 	{
 		FunctionSignature sig;
 		sig.AddVariable("T");
+		sig.SetVariableDefault("T", LogicalType(LogicalType::SQLNULL));
 		sig.AddArgs("args", TypePattern::VARIABLE("T"));
 		sig.AddKwargs("kwargs", TypePattern::VARIABLE("T"));
 		sig.SetReturnType(LogicalType::VARCHAR);
