@@ -1550,7 +1550,6 @@ TEST_CASE("A NULL and an unresolved parameter take the value the other arguments
 		}
 		REQUIRE_THROWS_WITH(FunctionBinder::SelectFunction(*con.context, located, {unknown}),
 		                    Catch::Contains(unresolved_message));
-
 	});
 }
 

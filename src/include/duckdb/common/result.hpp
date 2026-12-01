@@ -10,6 +10,7 @@
 
 #include "duckdb/common/exception.hpp"
 
+#include <type_traits>
 #include <variant>
 
 namespace duckdb {
@@ -31,6 +32,12 @@ public:
 	Result(const T &value) : data(std::in_place_index<0>, value) { // NOLINT: allow implicit conversion
 	}
 	Result(Err<E> err) : data(std::in_place_index<1>, std::move(err.error)) { // NOLINT: allow implicit conversion
+	}
+	//! A value that converts to T, e.g. a U or nullopt for a Result<optional<U>, E>
+	template <class U, class = typename std::enable_if<
+	                       std::is_convertible<U, T>::value && !std::is_same<typename std::decay<U>::type, T>::value &&
+	                       !std::is_same<typename std::decay<U>::type, Result>::value>::type>
+	Result(U &&value) : data(std::in_place_index<0>, std::forward<U>(value)) { // NOLINT: allow implicit conversion
 	}
 
 public:
