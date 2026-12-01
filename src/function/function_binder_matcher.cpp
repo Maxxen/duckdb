@@ -136,32 +136,17 @@ static Result<ArgumentLayout, MatchFailure> GetLayout(const FunctionSignature &s
 // Match
 //===--------------------------------------------------------------------===//
 //! The parts that a type has where a type of the kind of the pattern is declared: the width and scale of
-//! DECIMAL(10,0) for an INTEGER passed as a DECIMAL(W, S), the element type for an array passed as a list. A NULL,
-//! an unresolved parameter and a string literal have no parts of their own: every part of the pattern takes them,
-//! or for a NULL what stands for the kind. Nothing is constructed - nullopt if it is not passed as one
+//! DECIMAL(10,0) for an INTEGER passed as a DECIMAL(W, S), the element type for an array passed as a list. A NULL
+//! and an unresolved parameter have no parts of their own: every part of the pattern takes them, and they bind no
+//! pack. A string literal has no parts: it binds nothing, and is cast to the type the other arguments determine.
+//! Nothing is constructed - nullopt if it is not passed as one
 static optional<child_list_t<Value>> CoerceToKindOf(const TypePatternType &pat, const LogicalType &type) {
 	if (pat.parts.empty()) {
 		return nullopt;
 	}
 	const auto kind = DefaultTypeGenerator::GetDefaultType(pat.name);
-	const bool is_null = type.id() == LogicalTypeId::SQLNULL;
 	child_list_t<Value> parts;
-	if (is_null && kind == LogicalTypeId::DECIMAL) {
-		parts.emplace_back(Identifier(), Value::UINTEGER(18));
-		parts.emplace_back(Identifier(), Value::UINTEGER(3));
-		return parts;
-	}
-	if (is_null && kind == LogicalTypeId::ARRAY) {
-		parts.emplace_back(Identifier(), Value::TYPE(LogicalType::SQLNULL));
-		parts.emplace_back(Identifier(), Value::BIGINT(1));
-		return parts;
-	}
-	if (is_null && (kind == LogicalTypeId::GEOMETRY || kind == LogicalTypeId::GEOGRAPHY)) {
-		// The one without a coordinate reference system: its definition is empty
-		parts.emplace_back(Identifier(), Value(string()));
-		return parts;
-	}
-	if (IsUntyped(type) || type.id() == LogicalTypeId::STRING_LITERAL) {
+	if (IsUntyped(type)) {
 		for (auto &part : pat.parts) {
 			if (part.second.GetKind() == TypePattern::Kind::EXPANSION) {
 				// It has no members for a pack: the pack is not bound
@@ -180,6 +165,26 @@ static optional<child_list_t<Value>> CoerceToKindOf(const TypePatternType &pat, 
 	}
 	if (kind == LogicalTypeId::LIST && type.id() == LogicalTypeId::ARRAY) {
 		parts.emplace_back(Identifier(), Value::TYPE(ArrayType::GetChildType(type)));
+		return parts;
+	}
+	const bool has_pack = pat.parts.back().second.GetKind() == TypePattern::Kind::EXPANSION;
+	if (kind == LogicalTypeId::TUPLE && type.id() == LogicalTypeId::STRUCT && !has_pack) {
+		// A struct is passed as the tuple of its fields, by position: TUPLE(K, V) takes STRUCT(a INTEGER, b VARCHAR)
+		for (auto &field : type.GetParameters()) {
+			parts.emplace_back(Identifier(), field.second);
+		}
+		return parts;
+	}
+	const bool is_struct_kind = kind == LogicalTypeId::STRUCT || kind == LogicalTypeId::TUPLE;
+	const bool is_struct_type = type.id() == LogicalTypeId::STRUCT || type.id() == LogicalTypeId::TUPLE;
+	if (is_struct_kind && is_struct_type && type.GetParameterCount() == 0) {
+		// A struct or a tuple without parts has the parts of the other kind: none
+		return parts;
+	}
+	if (kind == LogicalTypeId::ARRAY && type.id() == LogicalTypeId::LIST) {
+		// A list binds no size
+		parts.emplace_back(Identifier(), Value::TYPE(ListType::GetChildType(type)));
+		parts.emplace_back(Identifier(), Value(LogicalType::BIGINT));
 		return parts;
 	}
 	return nullopt;
@@ -215,17 +220,11 @@ static bool IsAny(const TypePattern &pat) {
 }
 
 //! Legacy rule, to be removed: an argument that does not cast implicitly to the type of its parameter is passed
-//! anyway where the parameter uses a variable and the type is what the argument is promoted to, e.g. a BOOLEAN[]
-//! passed with an INTEGER[] to (T[], T[]). This is the only place the rule lives: disable it here
-static bool IsPassedToVariableLegacy(const TypeCache &cache, const TypePattern &pat, const LogicalType &arg_type,
-                                     const LogicalType &param_type) {
-	if (!UsesVariable(pat)) {
-		return false;
-	}
-	LogicalType promoted;
-	return LogicalType::TryGetMaxLogicalType(cache.GetContext(), arg_type, param_type, promoted, nullptr,
-	                                         PromotionPolicy::NormalizeLiterals(false)) &&
-	       promoted == param_type;
+//! anyway, and cast explicitly, if it binds a type variable of the parameter - e.g. a BOOLEAN[] passed with
+//! an INTEGER[] to (T[], T[]). A value variable does not pass it: a DOUBLE[3] is no FLOAT[N]. This is the only
+//! place the rule lives: disable it here
+static bool IsPassedToVariableLegacy(bool binds_type_variable) {
+	return binds_type_variable;
 }
 
 //! Receives what the variables of a pattern are bound to while an argument is matched against it
@@ -240,11 +239,19 @@ public:
 	virtual void MismatchLiteral() = 0;
 };
 
+//! What an argument binds a variable to
+struct VariableCandidate {
+	Value value;
+	//! The argument that binds it, by its position in the layout
+	idx_t argument;
+};
+
 //! Collects the candidates of every variable of a signature: what the arguments bind it to
 class RootResolver : public VariableResolver {
 public:
-	explicit RootResolver(const FunctionSignature &sig_p)
-	    : sig(sig_p), candidates(sig_p.GetVariables().size()), pack_candidates(sig_p.GetVariables().size()) {
+	RootResolver(const FunctionSignature &sig_p, idx_t argument_count)
+	    : sig(sig_p), candidates(sig_p.GetVariables().size()), pack_candidates(sig_p.GetVariables().size()),
+	      has_literal_mismatch(argument_count, false), binds_type_variable(argument_count, false) {
 	}
 
 	void ResolveVariable(idx_t variable, const Value &part) override {
@@ -256,21 +263,22 @@ public:
 		const bool is_type = part.type().id() == LogicalTypeId::TYPE;
 		if (!declaration.IsValue()) {
 			if (is_type) {
-				candidates[variable].push_back(part);
+				candidates[variable].push_back({part, current_argument});
+				binds_type_variable[current_argument] = true;
 			} else if (IsUntyped(part.type())) {
 				// A NULL or an unresolved value stands for a type just as well
-				candidates[variable].push_back(Value::TYPE(part.type()));
+				candidates[variable].push_back({Value::TYPE(part.type()), current_argument});
 			}
 			return;
 		}
 		if (!is_type) {
-			candidates[variable].push_back(part);
+			candidates[variable].push_back({part, current_argument});
 			return;
 		}
 		const auto type = TypeValue::GetType(part);
 		if (IsUntyped(type) || type.id() == LogicalTypeId::STRING_LITERAL) {
 			// It stands for a value just as well: a NULL of it
-			candidates[variable].push_back(Value(type));
+			candidates[variable].push_back({Value(type), current_argument});
 		}
 	}
 
@@ -281,17 +289,21 @@ public:
 	}
 
 	void MismatchLiteral() override {
-		has_literal_mismatch = true;
+		has_literal_mismatch[current_argument] = true;
 	}
 
 public:
 	const FunctionSignature &sig;
+	//! The argument that is matched, by its position in the layout
+	idx_t current_argument = 0;
 	//! What every variable of the signature is bound to, by its index
-	vector<vector<Value>> candidates;
+	vector<vector<VariableCandidate>> candidates;
 	//! The same for the packs: every candidate is a whole pack
 	vector<vector<child_list_t<Value>>> pack_candidates;
-	//! Whether a value of a pattern was paired with another value
-	bool has_literal_mismatch = false;
+	//! The arguments that do not have a value their pattern gives
+	vector<bool> has_literal_mismatch;
+	//! The arguments that bind a type variable
+	vector<bool> binds_type_variable;
 };
 
 //! Collects the members of the packs an expansion ranges over, and passes every other binding on
@@ -305,6 +317,15 @@ public:
 	void NextMember(const Identifier &label_p) {
 		label = label_p;
 		member_count++;
+	}
+	//! Whether the part that was taken last bound a member of every pack
+	bool BoundMember() const {
+		for (auto &pack_members : members) {
+			if (pack_members.size() != member_count) {
+				return false;
+			}
+		}
+		return true;
 	}
 	//! Binds the packs to their members. A pack that some part bound no member of is not bound: returns whether
 	//! every pack is
@@ -442,6 +463,10 @@ static void Collect(const TypePattern &pat, const Value &arg, VariableResolver &
 //! Promote a type with the next candidate of a variable. A NULL takes the other type, a literal stays a literal
 static bool TryPromote(const TypeCache &cache, optional_ptr<const DecimalWidthLimit> decimal_width_limit,
                        LogicalType &type, const LogicalType &candidate) {
+	if (type.EqualsIncludingCollation(candidate)) {
+		// The same type again: two string literals stay a string literal
+		return true;
+	}
 	LogicalType result;
 	if (!LogicalType::TryGetMaxLogicalType(cache.GetContext(), type, candidate, result, decimal_width_limit,
 	                                       PromotionPolicy::NormalizeLiterals(false))) {
@@ -453,12 +478,23 @@ static bool TryPromote(const TypeCache &cache, optional_ptr<const DecimalWidthLi
 
 //! Unify the candidates of every variable, in the order the signature declares them: a type variable is the
 //! promotion of its candidates, of the kind of its constraint, a value variable is the one value they are, and a
-//! pack is its members, each unified like a type variable - the pack without members if nothing binds it
-static Result<vector<Value>, MatchFailure> Unify(const TypeCache &cache, const FunctionSignature &sig,
-                                                 const RootResolver &root,
-                                                 optional_ptr<const DecimalWidthLimit> decimal_width_limit) {
+//! pack is its members, each unified like a type variable. A variable that no argument binds is not determined: it
+//! has no value
+//! Whether a type is of the kind a constrained variable stands for, or the type of a NULL. A type with an alias is a
+//! type of its own
+static bool IsOfKind(const LogicalType &type, LogicalTypeId constraint) {
+	// A tuple is a struct without names: it is of the kind of a struct
+	const bool is_tuple_as_struct = constraint == LogicalTypeId::STRUCT && type.id() == LogicalTypeId::TUPLE;
+	const bool is_of_kind = type.id() == constraint || is_tuple_as_struct || type.id() == LogicalTypeId::SQLNULL;
+	return type.GetAlias().empty() && is_of_kind;
+}
+
+static Result<vector<optional<Value>>, MatchFailure> Unify(const TypeCache &cache, const FunctionSignature &sig,
+                                                           const RootResolver &root,
+                                                           const vector<BoundArgument> &arguments,
+                                                           optional_ptr<const DecimalWidthLimit> decimal_width_limit) {
 	auto &variables = sig.GetVariables();
-	vector<Value> resolved;
+	vector<optional<Value>> resolved;
 	resolved.reserve(variables.size());
 	for (idx_t variable_idx = 0; variable_idx < variables.size(); variable_idx++) {
 		auto &variable = variables[variable_idx];
@@ -468,8 +504,13 @@ static Result<vector<Value>, MatchFailure> Unify(const TypeCache &cache, const F
 
 		if (variable.IsPack()) {
 			auto &packs = root.pack_candidates[variable_idx];
+			if (packs.empty()) {
+				// No argument binds the pack: it is not determined
+				resolved.emplace_back();
+				continue;
+			}
 			child_list_t<LogicalType> members;
-			const auto member_count = packs.empty() ? 0 : packs[0].size();
+			const auto member_count = packs[0].size();
 			for (idx_t member_idx = 0; member_idx < member_count; member_idx++) {
 				auto &label = packs[0][member_idx].first;
 				LogicalType type = LogicalType::SQLNULL;
@@ -506,8 +547,9 @@ static Result<vector<Value>, MatchFailure> Unify(const TypeCache &cache, const F
 
 		auto &candidates = root.candidates[variable_idx];
 		if (candidates.empty()) {
-			return Err(
-			    MatchFailure {0, FunctionMismatch::TemplateUnresolved {name.GetIdentifierName(), variable.IsValue()}});
+			// No argument binds the variable: it is not determined
+			resolved.emplace_back();
+			continue;
 		}
 
 		if (variable.IsValue()) {
@@ -515,14 +557,16 @@ static Result<vector<Value>, MatchFailure> Unify(const TypeCache &cache, const F
 			optional_ptr<const Value> found;
 			bool is_unresolved = false;
 			for (auto &candidate : candidates) {
-				if (candidate.IsNull()) {
-					is_unresolved = is_unresolved || candidate.type().id() == LogicalTypeId::UNKNOWN;
+				auto &value = candidate.value;
+				if (value.IsNull()) {
+					is_unresolved = is_unresolved || value.type().id() == LogicalTypeId::UNKNOWN;
 					continue;
 				}
 				if (!found) {
-					found = candidate;
-				} else if (!Value::NotDistinctFrom(*found, candidate)) {
-					conflict.inferred_values = {*found, candidate};
+					found = value;
+				} else if (!Value::NotDistinctFrom(*found, value)) {
+					conflict.argument = arguments[candidate.argument].argument_index;
+					conflict.inferred_values = {*found, value};
 					return Err(MatchFailure {0, std::move(conflict)});
 				}
 			}
@@ -530,14 +574,17 @@ static Result<vector<Value>, MatchFailure> Unify(const TypeCache &cache, const F
 				// Only an unresolved parameter is bound to the variable
 				throw ParameterNotResolvedException();
 			}
-			resolved.push_back(found ? *found : Value());
+			// Only NULLs are bound to the variable: it is not determined
+			resolved.push_back(found ? optional<Value>(*found) : optional<Value>());
 			continue;
 		}
 
+		const auto constraint = sig.GetConstraint(name);
 		LogicalType type = LogicalType::SQLNULL;
 		for (auto &candidate : candidates) {
-			const auto candidate_type = TypeValue::GetType(candidate);
+			const auto candidate_type = TypeValue::GetType(candidate.value);
 			if (!TryPromote(cache, decimal_width_limit, type, candidate_type)) {
+				conflict.argument = arguments[candidate.argument].argument_index;
 				conflict.inferred_types = {type, candidate_type};
 				return Err(MatchFailure {0, std::move(conflict)});
 			}
@@ -545,11 +592,9 @@ static Result<vector<Value>, MatchFailure> Unify(const TypeCache &cache, const F
 		// throws for an unresolved parameter
 		type = LogicalType::NormalizeType(type);
 
-		// A constrained variable is a type of exactly its kind, or the type of a NULL. Nothing is converted to be
-		// of the kind, and a type with an alias is a type of its own
-		const auto constraint = sig.GetConstraint(name);
-		const bool is_of_kind = type.id() == constraint || type.id() == LogicalTypeId::SQLNULL;
-		if (constraint != LogicalTypeId::INVALID && !(type.GetAlias().empty() && is_of_kind)) {
+		// A constrained variable is a type of its kind: what its candidates are promoted to is checked, not each of
+		// them. An INTEGER is passed with a DECIMAL as the decimal they promote to
+		if (constraint != LogicalTypeId::INVALID && !IsOfKind(type, constraint)) {
 			conflict.inferred_types = {type};
 			return Err(MatchFailure {0, std::move(conflict)});
 		}
@@ -572,18 +617,46 @@ static idx_t TypeSize(const LogicalType &type) {
 	return size;
 }
 
+//! How much of an argument a pattern leaves to its variables, see FunctionRank
+struct Generality {
+	explicit Generality(const FunctionSignature &sig_p) : sig(sig_p) {
+	}
+
+	//! A variable stands for a type or a value
+	void Add(const Value &value, bool is_unconstrained) {
+		const bool is_type = value.type().id() == LogicalTypeId::TYPE && !value.IsNull();
+		const auto size = is_type ? TypeSize(TypeValue::GetType(value)) : 1;
+		count += size;
+		// The type of a NULL binds nothing, whatever stands for it
+		unconstrained += is_unconstrained && size > 0 ? 1 : 0;
+	}
+	//! A variable that is not determined is left open altogether
+	void AddUndetermined() {
+		count++;
+	}
+	bool IsUnconstrained(idx_t variable_idx) const {
+		auto &variable = sig.GetVariables()[variable_idx];
+		return !variable.IsValue() && !variable.IsPack() &&
+		       sig.GetConstraint(variable.GetName()) == LogicalTypeId::INVALID;
+	}
+
+	const FunctionSignature &sig;
+	//! The sizes of what the variables stand for
+	idx_t count = 0;
+	//! How many of them are unconstrained type variables
+	idx_t unconstrained = 0;
+};
+
 //! What a pattern stands for with the variables as they are unified: a type, as a TYPE value, or a value for a value
 //! variable or a literal - nothing if no type can be made of it, or with "strict" the error that says why. Inside
 //! the pattern of an expansion, "expansion" is that expansion and "member" the member its packs stand for. If asked
-//! for, "generality" is increased by the sizes of what the variables stand for, see FunctionRank
-static optional<Value> Substitute(const TypePattern &pat, TypeCache &cache, const vector<Value> &resolved,
+//! for, "generality" counts what the variables stand for
+static optional<Value> Substitute(const TypePattern &pat, TypeCache &cache, const vector<optional<Value>> &resolved,
                                   optional_ptr<const TypePatternExpansion> expansion = nullptr, idx_t member = 0,
-                                  bool strict = false, optional_ptr<idx_t> generality = nullptr) {
-	auto substitute_variable = [&](Value value) {
+                                  bool strict = false, optional_ptr<Generality> generality = nullptr) {
+	auto substitute_variable = [&](Value value, bool is_unconstrained) {
 		if (generality) {
-			// A type variable stands for a type, a value variable for one value
-			const bool is_type = value.type().id() == LogicalTypeId::TYPE && !value.IsNull();
-			*generality += is_type ? TypeSize(TypeValue::GetType(value)) : 1;
+			generality->Add(value, is_unconstrained);
 		}
 		return value;
 	};
@@ -598,20 +671,31 @@ static optional<Value> Substitute(const TypePattern &pat, TypeCache &cache, cons
 			return {};
 		}
 		auto &variable = resolved[pat_var.index];
+		if (!variable) {
+			// No argument binds the variable: nothing is made of it
+			if (strict) {
+				throw BinderException("The arguments do not determine '%s'", pat.ToString());
+			}
+			if (generality) {
+				generality->AddUndetermined();
+			}
+			return {};
+		}
 		const bool is_expanded = expansion && std::find(expansion->packs.begin(), expansion->packs.end(),
 		                                                pat_var.index) != expansion->packs.end();
 		if (!is_expanded) {
-			return substitute_variable(variable);
+			return substitute_variable(*variable, generality && generality->IsUnconstrained(pat_var.index));
 		}
 		// A pack of the expansion: its member
-		const auto pack = TypeValue::GetType(variable);
+		const auto pack = TypeValue::GetType(*variable);
 		if (member >= pack.GetParameterCount()) {
 			if (strict) {
 				throw InternalException("Pack '%s' has no member %llu", pat.ToString(), member);
 			}
 			return {};
 		}
-		return substitute_variable(pack.GetParameter(member));
+		// A member of a pack can be a type of any kind
+		return substitute_variable(pack.GetParameter(member), true);
 	}
 	case TypePattern::Kind::LITERAL:
 		return pat.Cast<TypePatternLiteral>().literal.ToValue();
@@ -630,7 +714,7 @@ static optional<Value> Substitute(const TypePattern &pat, TypeCache &cache, cons
 		// takes the type of its argument, see BindArguments
 		const auto type = LogicalType(pat_typ.GetBuiltinType());
 		if (type.id() == LogicalTypeId::ANY) {
-			return substitute_variable(Value::TYPE(type));
+			return substitute_variable(Value::TYPE(type), true);
 		}
 		if (type.IsComplete()) {
 			return Value::TYPE(type);
@@ -638,11 +722,18 @@ static optional<Value> Substitute(const TypePattern &pat, TypeCache &cache, cons
 	}
 
 	vector<TypeArgument> arguments;
+	// Whether every part is made. If the generality is counted, the parts that follow one that is not are still
+	// visited: they count as well
+	bool has_all_parts = true;
 	for (auto &[label, part] : pat_typ.parts) {
 		if (part.GetKind() != TypePattern::Kind::EXPANSION) {
 			auto bound_part = Substitute(part, cache, resolved, expansion, member, strict, generality);
-			if (!bound_part) {
+			if (!bound_part && !generality) {
 				return {};
+			}
+			if (!bound_part) {
+				has_all_parts = false;
+				continue;
 			}
 			arguments.emplace_back(label.GetIdentifierName(), *bound_part);
 			continue;
@@ -650,27 +741,45 @@ static optional<Value> Substitute(const TypePattern &pat, TypeCache &cache, cons
 		// The pattern of the expansion once for every member of its packs, with the label of the member for a
 		// named expansion
 		auto &exp = part.Cast<TypePatternExpansion>();
-		if (exp.packs.empty() || exp.packs[0] >= resolved.size() ||
-		    resolved[exp.packs[0]].type().id() != LogicalTypeId::TYPE) {
+		if (exp.packs.empty() || exp.packs[0] >= resolved.size()) {
 			if (strict) {
 				throw InternalException("'%s' is not the expansion of a pack", part.ToString());
 			}
 			return {};
 		}
+		if (!resolved[exp.packs[0]]) {
+			// The pack is not determined
+			if (strict) {
+				throw BinderException("The arguments do not determine '%s'", part.ToString());
+			}
+			if (generality) {
+				generality->AddUndetermined();
+			}
+			has_all_parts = false;
+			continue;
+		}
 		// The members of a pack are the parts of the tuple or struct it is
-		const auto pack = TypeValue::GetType(resolved[exp.packs[0]]);
+		const auto pack = TypeValue::GetType(*resolved[exp.packs[0]]);
 		const bool is_named = exp.kind == TypePatternExpansion::ExpansionKind::NAMED;
 		for (idx_t member_idx = 0; member_idx < pack.GetParameterCount(); member_idx++) {
 			auto bound_member = Substitute(exp.pattern, cache, resolved, exp, member_idx, strict, generality);
-			if (!bound_member) {
+			if (!bound_member && !generality) {
 				return {};
+			}
+			if (!bound_member) {
+				has_all_parts = false;
+				continue;
 			}
 			arguments.emplace_back(is_named ? pack.GetParameterName(member_idx).GetIdentifierName() : string(),
 			                       *bound_member);
 		}
 	}
 
-	// Make the type! A constructor that does not take the parts makes none, e.g. a value variable that is a NULL
+	if (!has_all_parts) {
+		return {};
+	}
+
+	// Make the type! A constructor that does not take the parts makes none
 	LogicalType result;
 	try {
 		result = cache.Construct(pat_typ.name, arguments);
@@ -694,6 +803,14 @@ static optional<Value> Substitute(const TypePattern &pat, TypeCache &cache, cons
 //! allows: more than any other cast costs
 static constexpr int64_t OLD_IMPLICIT_CAST_COST = 10000000000;
 
+//! What the cast of a NULL costs to the kind of type a pattern names: FLOAT[N] an array, STRUCT(**KV) a struct
+static int64_t NullCastCost(const TypePattern &pat) {
+	if (pat.GetKind() != TypePattern::Kind::TYPE) {
+		return 0;
+	}
+	return CastRules::ImplicitCastNull(DefaultTypeGenerator::GetDefaultType(pat.Cast<TypePatternType>().name));
+}
+
 //! Match the arguments, as they are laid out over the parameters, against the patterns of the parameters: collect
 //! the candidates of the variables, unify them, and cast the arguments to the types the patterns then stand for.
 //! TODO: value variables from the constants of arguments
@@ -712,13 +829,12 @@ static Result<FunctionBinding, MatchFailure> BindArguments(TypeCache &cache, con
 	};
 
 	// Step 1: Match the arguments against the patterns and collect the candidates of the variables
-	RootResolver root(sig);
-	// The arguments that do not have a value their pattern gives
-	vector<bool> has_literal_mismatch(arguments.size(), false);
+	RootResolver root(sig, arguments.size());
+	// The arguments of an expansion that bind no member of its packs
+	vector<bool> binds_no_member(arguments.size(), false);
 	auto collect = [&](const TypePattern &arg_pat, idx_t arg_idx, VariableResolver &resolver) {
+		root.current_argument = arg_idx;
 		Collect(arg_pat, Value::TYPE(arguments[arg_idx].type), resolver);
-		has_literal_mismatch[arg_idx] = root.has_literal_mismatch;
-		root.has_literal_mismatch = false;
 	};
 	for (idx_t begin = 0; begin < arguments.size();) {
 		const auto end = end_of_parameter(begin);
@@ -732,6 +848,7 @@ static Result<FunctionBinding, MatchFailure> BindArguments(TypeCache &cache, con
 				pack_resolver.NextMember(argument_index.IsValid() ? call.GetArgument(argument_index.GetIndex()).name
 				                                                  : Identifier());
 				collect(exp.pattern, i, pack_resolver);
+				binds_no_member[i] = !pack_resolver.BoundMember();
 			}
 			pack_resolver.Finish();
 		} else {
@@ -743,8 +860,25 @@ static Result<FunctionBinding, MatchFailure> BindArguments(TypeCache &cache, con
 		begin = end;
 	}
 
+	// "*args *T" that receives no argument: its packs have no elements
+	for (auto &variadic_idx : {sig.GetArgsIndex(), sig.GetKwargsIndex()}) {
+		if (!variadic_idx.IsValid()) {
+			continue;
+		}
+		auto &pat = sig.GetParameter(variadic_idx.GetIndex()).GetTypeName();
+		const bool has_arguments = std::any_of(arguments.begin(), arguments.end(), [&](const BoundArgument &arg) {
+			return arg.parameter_index == variadic_idx.GetIndex();
+		});
+		if (pat.GetKind() != TypePattern::Kind::EXPANSION || has_arguments) {
+			continue;
+		}
+		for (auto &pack : pat.Cast<TypePatternExpansion>().packs) {
+			root.ResolvePack(pack, child_list_t<Value>());
+		}
+	}
+
 	// Step 2: Unify the candidates of the variables
-	auto unified = Unify(cache, sig, root, decimal_width_limit);
+	auto unified = Unify(cache, sig, root, arguments, decimal_width_limit);
 	if (!unified) {
 		return Err(std::move(unified.GetError()));
 	}
@@ -754,6 +888,8 @@ static Result<FunctionBinding, MatchFailure> BindArguments(TypeCache &cache, con
 	FunctionRank rank;
 	bool has_unknown_argument = false;
 	optional<FunctionMismatch::IncompatibleArgument> mismatch;
+	// Whether the argument that is reported binds no member of a pack: that is why the others cannot be passed either
+	bool mismatch_binds_no_member = false;
 	idx_t mismatch_count = 0;
 	for (idx_t begin = 0; begin < arguments.size();) {
 		const auto end = end_of_parameter(begin);
@@ -764,11 +900,11 @@ static Result<FunctionBinding, MatchFailure> BindArguments(TypeCache &cache, con
 		for (idx_t i = begin; i < end; i++) {
 			auto &arg = arguments[i];
 			optional<LogicalType> param_type;
-			idx_t generality = 0;
+			Generality generality(sig);
 			if (IsAny(arg_pat)) {
 				// ANY takes the type of its argument
 				param_type = LogicalType::NormalizeType(arg.type);
-				generality = TypeSize(*param_type);
+				generality.Add(Value::TYPE(*param_type), true);
 			} else {
 				optional_ptr<const TypePatternExpansion> expansion;
 				if (is_expansion) {
@@ -783,24 +919,34 @@ static Result<FunctionBinding, MatchFailure> BindArguments(TypeCache &cache, con
 			// A default is not ranked, and nothing is when the arguments are cast explicitly
 			const bool is_ranked = !explicit_casts && !arg.IsDefaultArgument();
 			optional<int64_t> cost;
-			if (param_type && (!is_ranked || arg.type.id() == LogicalTypeId::UNKNOWN)) {
+			if (!param_type && arg.type.id() == LogicalTypeId::UNKNOWN) {
+				// The variables of the type are left to an unresolved parameter
+				throw ParameterNotResolvedException();
+			} else if (!param_type && arg.type.id() == LogicalTypeId::SQLNULL) {
+				// The arguments do not determine the type: a NULL is passed as it is, and costs the cast to the kind
+				// the parameter names
+				param_type = LogicalType::SQLNULL;
+				cost = is_ranked ? NullCastCost(arg_pat) : 0;
+			} else if (param_type && (!is_ranked || arg.type.id() == LogicalTypeId::UNKNOWN)) {
 				// Such an argument and an unresolved parameter only need a type
 				cost = 0;
-			} else if (param_type && has_literal_mismatch[i] && UsesVariable(arg_pat)) {
+			} else if (param_type && root.has_literal_mismatch[i] && UsesVariable(arg_pat)) {
 				// No value is cast to the one a pattern with variables gives
 			} else if (param_type) {
 				cost = ImplicitCastCost(cache.GetContext(), arg.type, *param_type);
-				if (!cost && IsPassedToVariableLegacy(cache, arg_pat, arg.type, *param_type)) {
+				if (!cost && IsPassedToVariableLegacy(root.binds_type_variable[i])) {
 					cost = 0;
 				}
 			}
 
 			if (!cost) {
-				if (!mismatch) {
-					// The first argument that cannot be passed is reported
+				if (!mismatch || (binds_no_member[i] && !mismatch_binds_no_member)) {
+					// The first argument that cannot be passed is reported - the first one that binds no member of a
+					// pack, if there is one
 					mismatch =
 					    FunctionMismatch::IncompatibleArgument {arg.argument_index.GetIndex(), arg.parameter_index,
 					                                            param_type ? *param_type : LogicalType(), true};
+					mismatch_binds_no_member = binds_no_member[i];
 				}
 				mismatch_count++;
 				continue;
@@ -811,7 +957,8 @@ static Result<FunctionBinding, MatchFailure> BindArguments(TypeCache &cache, con
 				                             arg.argument_index.GetIndex() < call.GetPositionalCount());
 				rank.legacy_casts += *cost >= OLD_IMPLICIT_CAST_COST ? 1 : 0;
 				rank.cast_cost += static_cast<idx_t>(*cost);
-				rank.generality += generality;
+				rank.generality += generality.count;
+				rank.unconstrained_variables += generality.unconstrained;
 			}
 			arg.type = std::move(*param_type);
 		}
@@ -819,6 +966,15 @@ static Result<FunctionBinding, MatchFailure> BindArguments(TypeCache &cache, con
 	}
 	if (mismatch) {
 		return Err(MatchFailure {mismatch_count, std::move(*mismatch)});
+	}
+	// The return type is made of the variables: the arguments have to determine every variable it uses
+	auto &return_type = sig.GetReturnType();
+	for (idx_t variable_idx = 0; return_type.IsType() && variable_idx < resolved.size(); variable_idx++) {
+		auto &variable = sig.GetVariables()[variable_idx];
+		if (!resolved[variable_idx] && return_type.GetTypeName().Contains(variable.GetName())) {
+			return Err(MatchFailure {
+			    0, FunctionMismatch::TemplateUnresolved {variable.GetName().GetIdentifierName(), variable.IsValue()}});
+		}
 	}
 	if (has_unknown_argument) {
 		// With a parameter of an unknown type every overload ranks the same
@@ -855,7 +1011,7 @@ FunctionBinder::MatchOverload(TypeCache &cache, idx_t overload, shared_ptr<const
 }
 
 //! The type a pattern stands for with the variables as a call resolved them. Throws if no type can be made of it
-static LogicalType BindType(TypeCache &cache, const TypePattern &pat, const vector<Value> &resolved) {
+static LogicalType BindType(TypeCache &cache, const TypePattern &pat, const vector<optional<Value>> &resolved) {
 	auto substituted = Substitute(pat, cache, resolved, nullptr, 0, true);
 	if (!substituted || substituted->type().id() != LogicalTypeId::TYPE) {
 		throw InvalidInputException("'%s' is a value, not a type", pat.ToString());
@@ -873,23 +1029,31 @@ LogicalType FunctionBinder::BindReturnType(TypeCache &cache, const FunctionBindi
 	return BindType(cache, return_type.GetTypeName(), binding.variables);
 }
 
-const Value &FunctionBinding::GetVariableValue(const Identifier &name) const {
+const optional<Value> &FunctionBinding::GetVariable(const Identifier &name) const {
 	auto &declared = function->GetSignature().GetVariables();
 	for (idx_t i = 0; i < declared.size() && i < variables.size(); i++) {
 		if (declared[i].GetName() == name) {
 			return variables[i];
 		}
 	}
-	throw InternalException("The binding resolves no variable %s", name.GetIdentifierName());
+	throw InternalException("The overload declares no variable %s", name.GetIdentifierName());
 }
 
-LogicalType FunctionBinding::GetVariableType(const Identifier &name) const {
-	return TypeValue::GetType(GetVariableValue(name));
+optional<LogicalType> FunctionBinding::TryGetTypeVariable(const Identifier &name) const {
+	auto &variable = GetVariable(name);
+	if (!variable) {
+		return nullopt;
+	}
+	return TypeValue::GetType(*variable);
+}
+
+optional<Value> FunctionBinding::TryGetValueVariable(const Identifier &name) const {
+	return GetVariable(name);
 }
 
 LogicalType FunctionBinder::BindTypeName(optional_ptr<ClientContext> context, const TypePattern &name) {
 	TypeCache cache(context);
-	return BindType(cache, name, vector<Value>());
+	return BindType(cache, name, vector<optional<Value>>());
 }
 
 } // namespace duckdb

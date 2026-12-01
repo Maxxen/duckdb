@@ -749,10 +749,38 @@ static bool HasNullConstantArgument(ClientContext &context, vector<unique_ptr<Ex
 static void PropagateReturnCollation(BoundSimpleFunction &bound_function, const FunctionProperties &props,
                                      const vector<unique_ptr<Expression>> &children, const string &pushed_collation);
 
-//! The type of the NULL constant a function call is folded to - SQLNULL if the return type is left to the bind
-//! callback, which is not invoked
-static LogicalType NullReturnType(const LogicalType &return_type) {
-	return return_type.IsComplete() ? return_type : LogicalType::SQLNULL;
+optional<LogicalType> FunctionBinder::GetNullFoldType(const FunctionBinding &binding,
+                                                      vector<unique_ptr<Expression>> &regular_args,
+                                                      vector<pair<Identifier, unique_ptr<Expression>>> &keyword_args,
+                                                      optional_ptr<Binder> binder) {
+	auto selected_function = binding.GetFunction<ScalarFunction>();
+	if (selected_function->GetNullHandling() != FunctionNullHandling::DEFAULT_NULL_HANDLING) {
+		return nullopt;
+	}
+	const bool has_untyped_null = HasUntypedNullArgument(regular_args, keyword_args);
+	if (!has_untyped_null && !HasNullConstantArgument(context, regular_args, keyword_args, binder)) {
+		return nullopt;
+	}
+	if (selected_function->GetSignature().HasCompleteReturnType()) {
+		// the function declares a type that is the same whatever the arguments are
+		auto null_function = CreateBoundFunction<BoundScalarFunction>(GetTypeCache(), binding);
+		for (auto &child : keyword_args) {
+			regular_args.push_back(std::move(child.second));
+		}
+		PropagateReturnCollation(null_function, null_function.GetProperties(), regular_args, string());
+		return null_function.GetReturnType();
+	}
+	if (has_untyped_null) {
+		// An untyped NULL never goes through type resolution: it makes an untyped NULL
+		return LogicalType(LogicalType::SQLNULL);
+	}
+	// A typed NULL constant: the types of the call are resolved, without invoking the bind callback
+	auto null_type = ResolveScalarFunction(binding, regular_args, keyword_args, false).first.GetReturnType();
+	if (null_type.IsComplete()) {
+		return null_type;
+	}
+	// Last resort: the return type is only known once the function is bound. The NULL has no type of its own
+	return LogicalType(LogicalType::SQLNULL);
 }
 
 unique_ptr<Expression> FunctionBinder::BindScalarFunction(const ScalarFunctionCatalogEntry &func,
@@ -772,38 +800,8 @@ unique_ptr<Expression> FunctionBinder::BindScalarFunction(const ScalarFunctionCa
 
 	// found a matching function!
 	auto &binding = *best_function;
-	auto selected_function = binding.GetFunction<ScalarFunction>();
-	auto &bound_function = *selected_function;
-
-	// If any of the parameters are NULL, the function will just be replaced with a NULL constant.
-	// Untyped NULLs never go through type resolution. For typed NULL constants, resolve the function's types only
-	// when needed to determine the return type. Preserve result collation without invoking bind callbacks.
-	if (bound_function.GetNullHandling() == FunctionNullHandling::DEFAULT_NULL_HANDLING) {
-		// whether the function declares a type that is the same whatever the arguments are
-		const bool has_complete_return_type = bound_function.GetSignature().HasCompleteReturnType();
-		if (HasUntypedNullArgument(regular_args, keyword_args)) {
-			// the type the function declares, if every call determines it: a NULL does not say what a variable is,
-			// but a pack is there without it
-			const bool has_return_type = bound_function.GetSignature().HasDeterminedReturnType();
-			auto null_type =
-			    has_return_type ? BindReturnType(GetTypeCache(), binding) : LogicalType(LogicalType::SQLNULL);
-			return make_uniq<BoundConstantExpression>(Value(std::move(null_type)), std::move(alias), query_location);
-		}
-		if (HasNullConstantArgument(context, regular_args, keyword_args, binder)) {
-			if (has_complete_return_type) {
-				auto null_function = CreateBoundFunction<BoundScalarFunction>(GetTypeCache(), binding);
-				for (auto &child : keyword_args) {
-					regular_args.push_back(std::move(child.second));
-				}
-				PropagateReturnCollation(null_function, null_function.GetProperties(), regular_args, string());
-				return make_uniq<BoundConstantExpression>(Value(null_function.GetReturnType()), std::move(alias),
-				                                          query_location);
-			}
-			// the return type follows from the arguments: resolve it without invoking the bind callback
-			auto resolved = ResolveScalarFunction(binding, regular_args, keyword_args, false);
-			return make_uniq<BoundConstantExpression>(Value(NullReturnType(resolved.first.GetReturnType())),
-			                                          std::move(alias), query_location);
-		}
+	if (auto null_type = GetNullFoldType(binding, regular_args, keyword_args, binder)) {
+		return make_uniq<BoundConstantExpression>(Value(std::move(*null_type)), std::move(alias), query_location);
 	}
 	return BindScalarFunction(binding, std::move(regular_args), std::move(keyword_args), is_operator, binder,
 	                          std::move(alias), query_location);

@@ -608,6 +608,12 @@ int64_t CastRules::ImplicitCast(const LogicalType &from, const LogicalType &to) 
 	}
 
 	if (from.id() == to.id()) {
+		const bool has_modifier = from.id() == LogicalTypeId::VARCHAR || from.id() == LogicalTypeId::GEOMETRY ||
+		                          from.id() == LogicalTypeId::GEOGRAPHY;
+		if (has_modifier && from.GetParameterCount() > 0 && to.GetParameterCount() == 0) {
+			// the collation or the CRS is dropped: prefer a type that keeps it
+			return 1;
+		}
 		// arguments match: do nothing
 		return 0;
 	}

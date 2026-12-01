@@ -462,19 +462,12 @@ void UnsupportedEquiWidth(DataChunk &args, ExpressionState &state, Vector &) {
 	throw BinderException(state.expr, "Unsupported type \"%s\" for equi_width_bins", args.data[0].GetType());
 }
 
-//! The types the bins can be computed as - the last one is for the types that cast to none of the others
+//! The types the bins can be computed as
 ScalarFunctionSet GetBinTypeOverloads() {
 	ScalarFunctionSet overloads("equi_width_bins");
 	for (auto &bin_type : {LogicalType::BIGINT, LogicalType::DOUBLE, LogicalType::TIMESTAMP}) {
 		overloads.AddFunction(ScalarFunction({bin_type, bin_type}, LogicalType::SQLNULL, UnsupportedEquiWidth));
 	}
-	auto any_type = TypePattern::VARIABLE("T");
-	overloads.AddFunction(ScalarFunction(FunctionSignature()
-	                                         .AddVariable("T")
-	                                         .AddParameter("min", any_type)
-	                                         .AddParameter("max", any_type)
-	                                         .SetReturnType(LogicalType::SQLNULL),
-	                                     UnsupportedEquiWidth));
 	return overloads;
 }
 
@@ -482,6 +475,11 @@ ScalarFunctionSet GetBinTypeOverloads() {
 vector<LogicalType> SelectBinTypes(ClientContext &context, const LogicalType &min_type, const LogicalType &max_type) {
 	auto overloads = GetBinTypeOverloads();
 	auto selected = FunctionBinder::SelectFunction(context, overloads, vector<LogicalType> {min_type, max_type});
+	if (!selected && selected.GetError().GetType() == FunctionBindError::Type::NO_MATCH) {
+		// MIN and MAX cast to none of the bin types: they are passed as they are, and the function throws if it is
+		// executed
+		return {min_type, max_type};
+	}
 	if (!selected) {
 		selected.GetError().Throw();
 	}
