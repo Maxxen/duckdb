@@ -1,5 +1,5 @@
-#include "duckdb/parser/expression/function_expression.hpp"
 #include "duckdb/common/vector/struct_vector.hpp"
+#include "duckdb/function/builtin_function_lookup.hpp"
 #include "core_functions/scalar/date_functions.hpp"
 #include "duckdb/common/case_insensitive_map.hpp"
 #include "duckdb/common/enum_util.hpp"
@@ -2151,28 +2151,25 @@ void DatePartFunction(DataChunk &args, ExpressionState &state, Vector &result) {
 	                                             });
 }
 
-//! A call with a constant part is the unary function of that part, e.g. date_part('year', ts) is year(ts)
+//! With a constant part, date_part is the unary part function (year, month, ...)
 unique_ptr<Expression> DatePartBindExpression(FunctionBindExpressionInput &input) {
-	auto &children = input.children;
-	if (children.size() != 2 || !children[0]->IsFoldable()) {
+	auto &part = *input.children[0];
+	Value part_value;
+	if (!part.IsFoldable() || !ExpressionExecutor::TryEvaluateScalar(input.context, part, part_value) ||
+	    part_value.IsNull()) {
 		return nullptr;
 	}
-	Value part;
-	if (!ExpressionExecutor::TryEvaluateScalar(input.context, *children[0], part)) {
-		return nullptr;
-	}
-	const auto part_code = GetDateTypePartSpecifier(part.ToString(), children[1]->GetReturnType().id());
-	vector<unique_ptr<Expression>> unary_children;
-	unary_children.push_back(std::move(children[1]));
-	FunctionBinder function_binder(input.context);
-	return function_binder.BindScalarFunction(Identifier::DefaultSchema(),
-	                                          Identifier(StringUtil::Lower(DatePartUnaryFunctionName(part_code))),
-	                                          std::move(unary_children));
+	const auto part_code = GetDateTypePartSpecifier(part_value.ToString(), input.children[1]->GetReturnType());
+	vector<unique_ptr<Expression>> children;
+	children.push_back(std::move(input.children[1]));
+	return BindBuiltinScalarFunction(input.context, Identifier(StringUtil::Lower(DatePartUnaryFunctionName(part_code))),
+	                                 std::move(children));
 }
 
 ScalarFunctionSet GetGenericDatePartFunction(scalar_function_t date_func, scalar_function_t ts_func,
-                                             scalar_function_t interval_func, function_statistics_t date_stats,
-                                             function_statistics_t ts_stats) {
+                                             scalar_function_t ts_ns_func, scalar_function_t interval_func,
+                                             function_statistics_t date_stats, function_statistics_t ts_stats,
+                                             function_statistics_t ts_ns_stats) {
 	ScalarFunctionSet operator_set;
 	ScalarFunction date_fun({}, LogicalType::BIGINT, std::move(date_func), nullptr, date_stats);
 	date_fun.GetSignature().AddParameter("ts", LogicalType::DATE);
@@ -2180,6 +2177,9 @@ ScalarFunctionSet GetGenericDatePartFunction(scalar_function_t date_func, scalar
 	ScalarFunction ts_fun({}, LogicalType::BIGINT, std::move(ts_func), nullptr, ts_stats);
 	ts_fun.GetSignature().AddParameter("ts", LogicalType::TIMESTAMP);
 	operator_set.AddFunction(ts_fun);
+	ScalarFunction ts_ns_fun({}, LogicalType::BIGINT, std::move(ts_ns_func), nullptr, ts_ns_stats);
+	ts_ns_fun.GetSignature().AddParameter("ts", LogicalType::TIMESTAMP_NS);
+	operator_set.AddFunction(ts_ns_fun);
 	ScalarFunction interval_fun({}, LogicalType::BIGINT, std::move(interval_func));
 	interval_fun.GetSignature().AddParameter("ts", LogicalType::INTERVAL);
 	operator_set.AddFunction(interval_fun);
@@ -2191,8 +2191,9 @@ template <class OP>
 ScalarFunctionSet GetDatePartFunction() {
 	return GetGenericDatePartFunction(
 	    DatePart::UnaryFunction<date_t, int64_t, OP>, DatePart::UnaryFunction<timestamp_t, int64_t, OP>,
-	    ScalarFunction::UnaryFunction<interval_t, int64_t, OP>, OP::template PropagateStatistics<date_t>,
-	    OP::template PropagateStatistics<timestamp_t>);
+	    DatePart::UnaryFunction<timestamp_ns_t, int64_t, OP>, ScalarFunction::UnaryFunction<interval_t, int64_t, OP>,
+	    OP::template PropagateStatistics<date_t>, OP::template PropagateStatistics<timestamp_t>,
+	    OP::template PropagateStatistics<timestamp_ns_t>);
 }
 
 ScalarFunctionSet GetGenericTimePartFunction(const LogicalType &result_type, scalar_function_t date_func,
@@ -2451,10 +2452,11 @@ struct StructDatePart {
 };
 template <class OP>
 ScalarFunctionSet GetCachedDatepartFunction() {
-	return GetGenericDatePartFunction(DatePartCachedFunction<OP, date_t>, DatePartCachedFunction<OP, timestamp_t>,
-	                                  ScalarFunction::UnaryFunction<interval_t, int64_t, OP>,
-	                                  OP::template PropagateStatistics<date_t>,
-	                                  OP::template PropagateStatistics<timestamp_t>);
+	return GetGenericDatePartFunction(
+	    DatePartCachedFunction<OP, date_t>, DatePartCachedFunction<OP, timestamp_t>,
+	    DatePart::UnaryFunction<timestamp_ns_t, int64_t, OP>, ScalarFunction::UnaryFunction<interval_t, int64_t, OP>,
+	    OP::template PropagateStatistics<date_t>, OP::template PropagateStatistics<timestamp_t>,
+	    OP::template PropagateStatistics<timestamp_ns_t>);
 }
 
 void SetNonDecreasingExceptInterval(ScalarFunctionSet &functions) {
@@ -2756,28 +2758,19 @@ ScalarFunctionSet JulianDayFun::GetFunctions() {
 	ScalarFunction ts_fun({}, LogicalType::DOUBLE, ts_func, nullptr, ts_stats);
 	ts_fun.GetSignature().AddParameter("ts", LogicalType::TIMESTAMP);
 	operator_set.AddFunction(ts_fun);
+	auto ts_ns_func = DatePart::UnaryFunction<timestamp_ns_t, double, OP>;
+	auto ts_ns_stats = OP::template PropagateStatistics<timestamp_ns_t>;
+	ScalarFunction ts_ns_fun({}, LogicalType::DOUBLE, ts_ns_func, nullptr, ts_ns_stats);
+	ts_ns_fun.GetSignature().AddParameter("ts", LogicalType::TIMESTAMP_NS);
+	operator_set.AddFunction(ts_ns_fun);
 
 	return operator_set;
-}
-
-//! Binding date_part with a constant part replaces it with the unary part function (year, month, ...), so the bound
-//! call has one argument and must be rendered under the replacement's own name
-static unique_ptr<ParsedExpression> DatePartUnbind(FunctionUnbindInput &input) {
-	auto &function = input.expression.Function();
-	if (input.children.size() == 1) {
-		return make_uniq<FunctionExpression>(function.GetQualifiedName(), std::move(input.children));
-	}
-	if (input.children.size() != 2) {
-		return nullptr;
-	}
-	return make_uniq<FunctionExpression>(function.GetDefinition()->GetQualifiedName(), std::move(input.children));
 }
 
 // Names the "part,ts" pair shared by date_part's per-type overloads.
 static ScalarFunction NamePartTsArguments(ScalarFunction fun, const LogicalType &type) {
 	fun.GetSignature().AddParameter("part", LogicalType::VARCHAR).AddParameter("ts", type);
 	fun.SetBindExpressionCallback(DatePartBindExpression);
-	fun.SetUnbindCallback(DatePartUnbind);
 	return fun;
 }
 

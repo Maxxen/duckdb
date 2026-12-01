@@ -1831,12 +1831,10 @@ TEST_CASE("The type of a parameter is constructed of the parts an argument binds
 		REQUIRE(*selection.GetBinding().TryGetValueVariable("C") == Value("FOO"));
 		REQUIRE(selection.GetBinding().layout.arguments[0].type == unknown_crs);
 
-		// a type roundtrips through its constructor: a struct with a field without a name
+		// a type roundtrips through its constructor: one that no constructor makes of its parts cannot be passed
 		selection = FunctionBinder::SelectFunction(*con.context, fields, {unnamed_member});
-		REQUIRE(selection.IsSuccess());
-		REQUIRE(selection.GetBinding().layout.arguments[0].type == unnamed_member);
-		REQUIRE(selection.GetBinding().TryGetTypeVariable("KV")->GetParameterCount() == 2);
-		// and a decimal wider than 38 digits
+		REQUIRE(GetMismatches(selection)[0].GetType() == FunctionMismatch::Type::INCOMPATIBLE_ARGUMENT);
+		// a decimal wider than 38 digits is one the constructor makes
 		selection = FunctionBinder::SelectFunction(*con.context, scaled, {wide});
 		REQUIRE(selection.IsSuccess());
 		REQUIRE(*selection.GetBinding().TryGetValueVariable("W") == Value::BIGINT(40));

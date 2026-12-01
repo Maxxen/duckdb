@@ -226,6 +226,10 @@ bool FunctionData::SupportStatementCache() const {
 	return true;
 }
 
+bool FunctionData::IsIdentifiedByCall() const {
+	return false;
+}
+
 Function::Function(Identifier name_p) : name(std::move(name_p)) {
 }
 Function::~Function() {

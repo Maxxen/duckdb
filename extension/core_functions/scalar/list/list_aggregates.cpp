@@ -1,3 +1,4 @@
+#include "duckdb/storage/statistics/list_stats.hpp"
 #include "duckdb/main/context.hpp"
 #include "core_functions/aggregate/nested_functions.hpp"
 #include "core_functions/scalar/list_functions.hpp"
@@ -597,10 +598,22 @@ ScalarFunction ListAggregateFun::GetFunction() {
 	return result;
 }
 
+//! The distinct non-NULL elements of a list are at most as many as its elements
+static unique_ptr<BaseStatistics> ListDistinctStats(ClientContext &context, FunctionStatisticsInput &input) {
+	auto &list_stats = input.child_stats[0];
+	if (list_stats.GetStatsType() != StatisticsType::LIST_STATS || list_stats.GetType() != input.expr.GetReturnType()) {
+		return nullptr;
+	}
+	auto result = list_stats.Copy();
+	ListStats::SetLengthBounds(result, 0, ListStats::MaxListLength(list_stats));
+	return result.ToUnique();
+}
+
 ScalarFunction ListDistinctFun::GetFunction() {
 	auto list_type = TypePattern::LIST(TypePattern::VARIABLE("T"));
 	ScalarFunction fun(FunctionSignature().AddVariable("T").AddParameter("list", list_type).SetReturnType(list_type),
 	                   ListDistinctFunction, ListAggregatesBind<false>, nullptr, ListAggregatesInitLocalState);
+	fun.SetStatisticsCallback(ListDistinctStats);
 	return fun;
 }
 

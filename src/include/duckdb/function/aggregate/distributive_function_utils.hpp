@@ -97,6 +97,7 @@ struct CountFunctionBase {
 	static AggregateFunction GetFunction();
 };
 
+bool IsFirstLastOrAnyValue(const BoundAggregateFunction &function);
 struct MinFunction {
 	static AggregateFunction GetFunction();
 };

@@ -241,16 +241,8 @@ LogicalType BindStructType(BindLogicalTypeInput &input) {
 	child_list_t<LogicalType> children;
 	children.reserve(arguments.size());
 
-	// A struct can have one field without a name next to the ones that have one, e.g. read from a file with an empty
-	// field name. Without any name it is a TUPLE
-	idx_t unnamed_count = 0;
 	for (auto &arg : arguments) {
-		unnamed_count += arg.GetName().empty() ? 1 : 0;
 		children.emplace_back(Identifier(arg.GetName()), TypeValue::GetType(arg.GetValue()));
-	}
-	if (unnamed_count > 1 || (unnamed_count == 1 && arguments.size() == 1)) {
-		throw BinderException("STRUCT type takes at most one field without a name, next to fields that have one - "
-		                      "use TUPLE for fields without names");
 	}
 
 	return LogicalType::STRUCT(std::move(children));
@@ -258,7 +250,6 @@ LogicalType BindStructType(BindLogicalTypeInput &input) {
 
 void RegisterStructConstructors(TypeConstructorSet &set) {
 	auto signature = TypeConstructor::Signature();
-	signature.AddArgs("args", LogicalType::TYPE());
 	signature.AddKwargs("kwargs", LogicalType::TYPE());
 	set.AddFunction(TypeConstructor(std::move(signature), BindStructType));
 }

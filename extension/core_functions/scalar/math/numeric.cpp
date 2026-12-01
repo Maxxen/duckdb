@@ -647,7 +647,7 @@ ScalarFunctionSet CeilFun::GetFunctions() {
 		}
 		ceil.AddFunction(ScalarFunction(XSignature(type, return_type), func, bind_func));
 	}
-	ceil.SetUnaryArgProperties(ArgProperties().NonDecreasing());
+	ceil.SetUnaryArgProperties(ArgProperties().NonDecreasing().RoundsToInteger(IntegerRounding::CEIL));
 	return ceil;
 }
 
@@ -689,7 +689,7 @@ ScalarFunctionSet FloorFun::GetFunctions() {
 		}
 		floor.AddFunction(ScalarFunction(XSignature(type, return_type), func, bind_func));
 	}
-	floor.SetUnaryArgProperties(ArgProperties().NonDecreasing());
+	floor.SetUnaryArgProperties(ArgProperties().NonDecreasing().RoundsToInteger(IntegerRounding::FLOOR));
 	return floor;
 }
 
@@ -1000,10 +1000,15 @@ ScalarFunctionSet TruncFun::GetFunctions() {
 		default:
 			throw InternalException("Unimplemented numeric type for function \"trunc\"");
 		}
-		trunc.AddFunction(ScalarFunction(XSignature(type, return_type), trunc_func, bind_func));
-		trunc.AddFunction(ScalarFunction(XPrecisionSignature(type, prec_return_type), trunc_prec_func, bind_prec_func));
+		ScalarFunction trunc_function(XSignature(type, return_type), trunc_func, bind_func);
+		trunc_function.SetUnaryArgProperties(
+		    ArgProperties().NonDecreasing().RoundsToInteger(IntegerRounding::TRUNCATE));
+		trunc.AddFunction(std::move(trunc_function));
+		ScalarFunction trunc_prec_function(XPrecisionSignature(type, prec_return_type), trunc_prec_func,
+		                                   bind_prec_func);
+		trunc_prec_function.SetUnaryArgProperties(ArgProperties().NonDecreasing());
+		trunc.AddFunction(std::move(trunc_prec_function));
 	}
-	trunc.SetUnaryArgProperties(ArgProperties().NonDecreasing());
 	return trunc;
 }
 
