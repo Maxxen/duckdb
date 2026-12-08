@@ -456,18 +456,21 @@ ResolveArguments(const FunctionBinding &binding, vector<unique_ptr<Expression>> 
 	const auto &sig = binding.GetFunction().GetSignature();
 	const auto received_positional_count = arguments.size();
 
+	auto &layout = binding.layout;
 	vector<unique_ptr<Expression>> result;
-	result.reserve(binding.layout.arguments.size());
-	for (auto &argument : binding.layout.arguments) {
-		if (!argument.argument_index.IsValid()) {
-			// the call matches the function, so every parameter it leaves out has a default
-			const auto &param = sig.GetParameter(argument.parameter_index);
-			result.push_back(make_uniq<BoundConstantExpression>(*param.GetDefaultValue(), param.GetName()));
-			continue;
+	result.reserve(layout.arguments.size());
+	for (idx_t param_idx = 0; param_idx < layout.GetParameterCount(); param_idx++) {
+		for (auto &argument : layout.GetArguments(param_idx)) {
+			if (!argument.call_index.IsValid()) {
+				// the call matches the function, so every parameter it leaves out has a default
+				const auto &param = sig.GetParameter(param_idx);
+				result.push_back(make_uniq<BoundConstantExpression>(*param.GetDefaultValue(), param.GetName()));
+				continue;
+			}
+			auto i = argument.call_index.GetIndex();
+			result.push_back(std::move(
+			    i < received_positional_count ? arguments[i] : named_arguments[i - received_positional_count].second));
 		}
-		auto i = argument.argument_index.GetIndex();
-		result.push_back(std::move(
-		    i < received_positional_count ? arguments[i] : named_arguments[i - received_positional_count].second));
 	}
 	return result;
 }

@@ -14,6 +14,7 @@
 #include "duckdb/function/window_function.hpp"
 #include "duckdb/function/function_set.hpp"
 #include "duckdb/function/type_cache.hpp"
+#include "duckdb/common/array_ptr.hpp"
 #include "duckdb/common/error_data.hpp"
 #include "duckdb/common/enums/order_type.hpp"
 #include "duckdb/common/optional.hpp"
@@ -52,17 +53,18 @@ struct ResolvedTableFunction {
 
 //! An argument a function is bound with
 struct BoundArgument {
-	//! The parameter of the overload that receives it
-	idx_t parameter_index;
+	//! Its index among the arguments the function is bound with: these are ordered by the parameter that receives
+	//! them, with the default of every parameter the call leaves out
+	idx_t layout_index;
 	//! The argument of the call it is, the positional arguments counted before the named ones - invalid for the
 	//! default of a parameter the call leaves out
-	optional_idx argument_index;
+	optional_idx call_index;
 	//! The type it is passed as: the type of the parameter that receives it, where ANY stands for the type of the
 	//! argument itself
 	LogicalType type;
 
 	bool IsDefaultArgument() const {
-		return !argument_index.IsValid();
+		return !call_index.IsValid();
 	}
 };
 
@@ -71,10 +73,30 @@ struct ArgumentLayout {
 	//! The arguments the function is bound with, ordered by the parameter that receives them: an argument of the
 	//! call, or the default of a parameter the call leaves out. "*args" and "**kwargs" receive any number of them
 	vector<BoundArgument> arguments;
+	//! Where the arguments of every parameter of the overload begin in "arguments", by parameter, followed by where
+	//! the arguments of the last one end
+	vector<idx_t> parameter_offsets;
 	//! How many of them are passed by position, and the names of the ones that follow: the keyword-only parameters,
 	//! and what "**kwargs" receives
 	idx_t positional_count = 0;
 	vector<Identifier> named_arguments;
+
+	//! The number of parameters of the overload
+	idx_t GetParameterCount() const {
+		return parameter_offsets.empty() ? 0 : parameter_offsets.size() - 1;
+	}
+	//! The arguments a parameter receives - none for a variadic parameter that the call passes nothing to. Not the
+	//! checked array_ptr: a call without arguments has no array to point to
+	array_ptr<const BoundArgument> GetArguments(idx_t parameter_index) const {
+		const auto first = parameter_offsets[parameter_index];
+		const auto count = parameter_offsets[parameter_index + 1] - first;
+		return array_ptr<const BoundArgument>(arguments.data() + first, count);
+	}
+	array_ptr<BoundArgument> GetArguments(idx_t parameter_index) {
+		const auto first = parameter_offsets[parameter_index];
+		const auto count = parameter_offsets[parameter_index + 1] - first;
+		return array_ptr<BoundArgument>(arguments.data() + first, count);
+	}
 
 	//! The types the arguments are passed as
 	vector<LogicalType> GetArgumentTypes() const {

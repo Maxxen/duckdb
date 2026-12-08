@@ -120,30 +120,35 @@ vector<TypeArgument> NormalizeArguments(const Identifier &type_name, const Funct
                                         const vector<TypeArgument> &arguments, QueryLocation type_location) {
 	const auto &sig = binding.GetFunction().GetSignature();
 	vector<TypeArgument> result;
-	for (auto &bound : binding.layout.arguments) {
-		auto &param = sig.GetParameter(bound.parameter_index);
-		if (!bound.argument_index.IsValid()) {
-			// a parameter filled in from its default has no source text - point at the type instead
-			auto arg_name = ArgumentName(param.GetName(), bound.parameter_index);
+	auto &layout = binding.layout;
+	for (idx_t param_idx = 0; param_idx < layout.GetParameterCount(); param_idx++) {
+		auto &param = sig.GetParameter(param_idx);
+		for (auto &bound : layout.GetArguments(param_idx)) {
+			if (!bound.call_index.IsValid()) {
+				// a parameter filled in from its default has no source text - point at the type instead
+				auto arg_name = ArgumentName(param.GetName(), param_idx);
+				result.emplace_back(
+				    param.GetName().GetIdentifierName(),
+				    CastArgument(type_name, arg_name, *param.GetDefaultValue(), bound.type, type_location),
+				    type_location);
+				continue;
+			}
+			// the positional arguments of the call come before the named ones, so this is the argument's index in
+			// the call
+			auto position = bound.call_index.GetIndex();
+			auto &arg = arguments[position];
+			auto location = arg.GetQueryLocation();
+			if (param.IsVariadic()) {
+				// referred to by the name it was passed with, or by its position in the call
+				auto arg_name = ArgumentName(Identifier(arg.GetName()), position);
+				result.emplace_back(arg.GetName(),
+				                    CastArgument(type_name, arg_name, arg.GetValue(), bound.type, location), location);
+				continue;
+			}
+			auto arg_name = ArgumentName(param.GetName(), param_idx);
 			result.emplace_back(param.GetName().GetIdentifierName(),
-			                    CastArgument(type_name, arg_name, *param.GetDefaultValue(), bound.type, type_location),
-			                    type_location);
-			continue;
+			                    CastArgument(type_name, arg_name, arg.GetValue(), bound.type, location), location);
 		}
-		// the positional arguments of the call come before the named ones, so this is the argument's index in the call
-		auto position = bound.argument_index.GetIndex();
-		auto &arg = arguments[position];
-		auto location = arg.GetQueryLocation();
-		if (param.IsVariadic()) {
-			// referred to by the name it was passed with, or by its position in the call
-			auto arg_name = ArgumentName(Identifier(arg.GetName()), position);
-			result.emplace_back(arg.GetName(), CastArgument(type_name, arg_name, arg.GetValue(), bound.type, location),
-			                    location);
-			continue;
-		}
-		auto arg_name = ArgumentName(param.GetName(), bound.parameter_index);
-		result.emplace_back(param.GetName().GetIdentifierName(),
-		                    CastArgument(type_name, arg_name, arg.GetValue(), bound.type, location), location);
 	}
 	return result;
 }

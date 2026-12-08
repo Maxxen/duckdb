@@ -29,9 +29,10 @@ static ScalarFunctionSet GetTemplatedSet() {
 
 //! The parameter that receives each argument a function is bound with
 static vector<idx_t> ParameterIndexes(const FunctionBinding &binding) {
+	auto &layout = binding.layout;
 	vector<idx_t> result;
-	for (auto &argument : binding.layout.arguments) {
-		result.push_back(argument.parameter_index);
+	for (idx_t param_idx = 0; param_idx < layout.GetParameterCount(); param_idx++) {
+		result.insert(result.end(), layout.GetArguments(param_idx).size(), param_idx);
 	}
 	return result;
 }
@@ -40,7 +41,7 @@ static vector<idx_t> ParameterIndexes(const FunctionBinding &binding) {
 static vector<idx_t> ArgumentIndexes(const FunctionBinding &binding) {
 	vector<idx_t> result;
 	for (auto &argument : binding.layout.arguments) {
-		result.push_back(argument.argument_index.GetIndex());
+		result.push_back(argument.call_index.GetIndex());
 	}
 	return result;
 }
