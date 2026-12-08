@@ -205,77 +205,81 @@ static bool IsPassedToVariableLegacy(bool binds_type_variable) {
 	return binds_type_variable;
 }
 
+//! What an argument binds a variable to: a type, a value, or for a pack its members. An unresolved parameter in the
+//! place of any of them is unknown
+struct VariableCandidate {
+	enum class Kind : uint8_t { UNKNOWN = 0, TYPE, VALUE, PACK };
+
+public:
+	VariableCandidate() : kind(Kind::UNKNOWN) {
+	}
+	explicit VariableCandidate(LogicalType type_p) : kind(Kind::TYPE), type(std::move(type_p)) {
+	}
+	explicit VariableCandidate(Value value_p) : kind(Kind::VALUE), value(std::move(value_p)) {
+	}
+	explicit VariableCandidate(child_list_t<LogicalType> pack_p) : kind(Kind::PACK), pack(std::move(pack_p)) {
+	}
+
+	auto GetKind() const -> VariableCandidate::Kind {
+		return kind;
+	}
+
+	auto AsType() const -> const LogicalType & {
+		D_ASSERT(kind == Kind::TYPE);
+		return type;
+	}
+	auto AsValue() const -> const Value & {
+		D_ASSERT(kind == Kind::VALUE);
+		return value;
+	}
+	//! The members of the pack, each with its label
+	auto AsPack() const -> const child_list_t<LogicalType> & {
+		D_ASSERT(kind == Kind::PACK);
+		return pack;
+	}
+
+private:
+	Kind kind;
+
+	// TODO: make a std::variant
+	LogicalType type;
+	Value value;
+	child_list_t<LogicalType> pack;
+
+	//! The argument of the call that binds it - invalid for the default of a parameter
+	// optional_idx argument; // TODO: Drop this for now.
+};
+
 //! Receives what the variables of a pattern are bound to while an argument is matched against it
 class VariableResolver {
 public:
 	virtual ~VariableResolver() = default;
-	//! A variable is bound to the part it is paired with: a type, as a TYPE value, or a value
-	virtual void ResolveVariable(idx_t variable, const Value &part) = 0;
-	//! A pack is bound to its members, each with the label of the part it is
-	virtual void ResolvePack(idx_t variable, const child_list_t<Value> &members) = 0;
+	//! A variable is bound to what it is paired with - a pack to its members, by the expansion that ranges over it
+	virtual void ResolveVariable(idx_t variable, VariableCandidate candidate) = 0;
 };
 
-//! What an argument binds a variable to
-struct VariableCandidate {
-	Value value;
-	//! The argument of the call that binds it - invalid for the default of a parameter
-	optional_idx argument;
-};
-
-//! Collects the candidates of every variable of a signature: what the arguments bind it to
+//! Collects the candidates of every variable of a signature: what the arguments bind it to, whatever the variable
+//! stands for
 class RootResolver : public VariableResolver {
 public:
-	RootResolver(const FunctionSignature &sig_p, idx_t argument_count)
-	    : sig(sig_p), candidates(sig_p.GetVariables().size()), pack_candidates(sig_p.GetVariables().size()),
-	      binds_type_variable(argument_count, false) {
+	RootResolver(idx_t variable_count, idx_t argument_count)
+	    : candidates(variable_count), binds_type_variable(argument_count, false) {
 	}
 
-	void ResolveVariable(idx_t variable, const Value &part) override {
-		auto &declaration = sig.GetVariables()[variable];
-		if (declaration.IsPack()) {
-			// A pack is bound to its members, see ResolvePack
-			return;
+	void ResolveVariable(idx_t variable, VariableCandidate candidate) override {
+		const auto kind = candidate.GetKind();
+		if (kind == VariableCandidate::Kind::TYPE || kind == VariableCandidate::Kind::UNKNOWN) {
+			binds_type_variable[current_argument->layout_index] = true;
 		}
-		const bool is_type = part.type().id() == LogicalTypeId::TYPE;
-		if (!declaration.IsValue()) {
-			if (is_type) {
-				candidates[variable].push_back({part, current_argument->call_index});
-				binds_type_variable[current_argument->layout_index] = true;
-			} else if (IsUntyped(part.type())) {
-				// A NULL or an unresolved value stands for a type just as well
-				candidates[variable].push_back({Value::TYPE(part.type()), current_argument->call_index});
-			}
-			return;
-		}
-		if (!is_type) {
-			candidates[variable].push_back({part, current_argument->call_index});
-			return;
-		}
-		const auto type = TypeValue::GetType(part);
-		if (type.id() == LogicalTypeId::UNKNOWN) {
-			// An unresolved parameter in the place of the value
-			candidates[variable].push_back({Value(LogicalType::UNKNOWN), current_argument->call_index});
-		} else if (type.id() == LogicalTypeId::SQLNULL || type.id() == LogicalTypeId::STRING_LITERAL) {
-			// A NULL or a string literal in the place of the value: it says none
-			candidates[variable].push_back({Value(LogicalType::SQLNULL), current_argument->call_index});
-		}
-	}
-
-	void ResolvePack(idx_t variable, const child_list_t<Value> &members) override {
-		if (sig.GetVariables()[variable].IsPack()) {
-			pack_candidates[variable].push_back(members);
-		}
+		candidates[variable].push_back(std::move(candidate));
 	}
 
 public:
-	const FunctionSignature &sig;
 	//! The argument that is matched
 	optional_ptr<const BoundArgument> current_argument;
 	//! What every variable of the signature is bound to, by its index
 	vector<vector<VariableCandidate>> candidates;
-	//! The same for the packs: every candidate is a whole pack
-	vector<vector<child_list_t<Value>>> pack_candidates;
-	//! The arguments that bind a type variable, by their index in the layout
+	//! The arguments that bind a variable to a type, by their index in the layout
 	vector<bool> binds_type_variable;
 };
 
@@ -309,30 +313,32 @@ public:
 				is_complete = false;
 				continue;
 			}
-			parent.ResolvePack(packs[i], members[i]);
+			parent.ResolveVariable(packs[i], VariableCandidate(members[i]));
 		}
 		return is_complete;
 	}
 
-	void ResolveVariable(idx_t variable, const Value &part) override {
+	void ResolveVariable(idx_t variable, VariableCandidate candidate) override {
 		for (idx_t i = 0; i < packs.size(); i++) {
-			if (variable == packs[i]) {
-				members[i].emplace_back(label, part);
-				return;
+			if (variable != packs[i]) {
+				continue;
 			}
+			// A member of a pack is a type - the unknown one for an unresolved parameter: a value is none
+			if (candidate.GetKind() == VariableCandidate::Kind::TYPE) {
+				members[i].emplace_back(label, candidate.AsType());
+			} else if (candidate.GetKind() == VariableCandidate::Kind::UNKNOWN) {
+				members[i].emplace_back(label, LogicalType::UNKNOWN);
+			}
+			return;
 		}
 		// Not one of the packs of this expansion
-		parent.ResolveVariable(variable, part);
-	}
-
-	void ResolvePack(idx_t variable, const child_list_t<Value> &pack_members) override {
-		parent.ResolvePack(variable, pack_members);
+		parent.ResolveVariable(variable, std::move(candidate));
 	}
 
 private:
 	VariableResolver &parent;
 	const vector<idx_t> &packs;
-	vector<child_list_t<Value>> members;
+	vector<child_list_t<LogicalType>> members;
 	Identifier label;
 	idx_t member_count = 0;
 };
@@ -344,8 +350,14 @@ static void Collect(const TypePattern &pat, const Value &arg, VariableResolver &
 	case TypePattern::Kind::VARIABLE: {
 		auto &var = pat.Cast<TypePatternVariable>();
 
-		// Resolve this part
-		resolver.ResolveVariable(var.index, arg);
+		// Resolve this part: a value, or a type - unknown for an unresolved parameter in its place
+		if (arg.type().id() != LogicalTypeId::TYPE) {
+			resolver.ResolveVariable(var.index, VariableCandidate(arg));
+		} else if (TypeValue::GetType(arg).id() == LogicalTypeId::UNKNOWN) {
+			resolver.ResolveVariable(var.index, VariableCandidate());
+		} else {
+			resolver.ResolveVariable(var.index, VariableCandidate(TypeValue::GetType(arg)));
+		}
 	} break;
 	case TypePattern::Kind::TYPE: {
 		auto &pat_typ = pat.Cast<TypePatternType>();
@@ -461,33 +473,46 @@ static bool IsOfKind(const LogicalType &type, LogicalTypeId constraint) {
 	return type.GetAlias().empty() && is_of_kind;
 }
 
+//! A candidate that is not what the variable stands for does not determine it
+static MatchFailure CandidateKindFailure(const TypeVariable &variable) {
+	return MatchFailure {
+	    1, FunctionMismatch::TemplateUnresolved {variable.GetName().GetIdentifierName(), variable.IsValue()}};
+}
+
 //! A pack is its members, each unified like a type variable: the tuple of them - the struct, for a named pack
 static Result<optional<Value>, MatchFailure> UnifyPack(const TypeCache &cache, const TypeVariable &variable,
-                                                       const vector<child_list_t<Value>> &packs,
+                                                       const vector<VariableCandidate> &candidates,
                                                        optional_ptr<const DecimalWidthLimit> decimal_width_limit) {
 	auto &name = variable.GetName();
 	const bool is_named = variable.GetMultiplicity() == TypeVariable::Multiplicity::NAMED_PACK;
-	if (packs.empty()) {
+	if (candidates.empty()) {
 		// No argument binds the pack, see Unify
 		return nullopt;
+	}
+	for (auto &candidate : candidates) {
+		if (candidate.GetKind() == VariableCandidate::Kind::UNKNOWN) {
+			// The pack is left to an unresolved parameter
+			throw ParameterNotResolvedException();
+		}
+		if (candidate.GetKind() != VariableCandidate::Kind::PACK) {
+			return Err(CandidateKindFailure(variable));
+		}
 	}
 	FunctionMismatch::TemplateDeduction conflict;
 	conflict.template_name = name.GetIdentifierName();
 	child_list_t<LogicalType> members;
-	const auto member_count = packs[0].size();
+	auto &first_pack = candidates[0].AsPack();
+	const auto member_count = first_pack.size();
 	for (idx_t member_idx = 0; member_idx < member_count; member_idx++) {
-		auto &label = packs[0][member_idx].first;
+		auto &label = first_pack[member_idx].first;
 		LogicalType type = LogicalType::SQLNULL;
-		for (auto &pack : packs) {
+		for (auto &candidate : candidates) {
+			auto &pack = candidate.AsPack();
 			// Every candidate has the same members, by their labels
 			if (pack.size() != member_count || pack[member_idx].first != label) {
 				return Err(MatchFailure {0, std::move(conflict)});
 			}
-			auto &member = pack[member_idx].second;
-			if (member.type().id() != LogicalTypeId::TYPE) {
-				return Err(MatchFailure {0, FunctionMismatch::TemplateUnresolved {name.GetIdentifierName()}});
-			}
-			const auto member_type = TypeValue::GetType(member);
+			auto &member_type = pack[member_idx].second;
 			if (!TryPromote(cache, decimal_width_limit, type, member_type)) {
 				conflict.inferred_types = {type, member_type};
 				return Err(MatchFailure {0, std::move(conflict)});
@@ -506,18 +531,26 @@ static Result<optional<Value>, MatchFailure> UnifyPack(const TypeCache &cache, c
 	return Value::TYPE(LogicalType::TUPLE(std::move(types)));
 }
 
-//! A value variable is the one value its candidates are. An untyped NULL takes the value of the others
+//! A value variable is the one value its candidates are. It is left to an unresolved parameter that is in its place,
+//! if nothing else says it
 static Result<optional<Value>, MatchFailure> UnifyValue(const TypeVariable &variable,
                                                         const vector<VariableCandidate> &candidates) {
 	optional_ptr<const Value> found;
 	bool is_unresolved = false;
 	for (auto &candidate : candidates) {
-		auto &value = candidate.value;
-		if (value.type().id() == LogicalTypeId::UNKNOWN) {
-			// The variable is left to an unresolved parameter, if nothing else says it
+		const auto kind = candidate.GetKind();
+		if (kind == VariableCandidate::Kind::UNKNOWN) {
 			is_unresolved = true;
 			continue;
 		}
+		if (kind == VariableCandidate::Kind::TYPE && candidate.AsType().id() == LogicalTypeId::SQLNULL) {
+			// A NULL argument is in the place of the value: it says none
+			continue;
+		}
+		if (kind != VariableCandidate::Kind::VALUE) {
+			return Err(CandidateKindFailure(variable));
+		}
+		auto &value = candidate.AsValue();
 		if (value.type().id() == LogicalTypeId::SQLNULL) {
 			// An untyped NULL says no value. A NULL of a type is a value like any other
 			continue;
@@ -527,7 +560,6 @@ static Result<optional<Value>, MatchFailure> UnifyValue(const TypeVariable &vari
 		} else if (!Value::NotDistinctFrom(*found, value)) {
 			FunctionMismatch::TemplateDeduction conflict;
 			conflict.template_name = variable.GetName().GetIdentifierName();
-			conflict.argument = candidate.argument;
 			conflict.inferred_values = {*found, value};
 			return Err(MatchFailure {0, std::move(conflict)});
 		}
@@ -557,9 +589,14 @@ static Result<optional<Value>, MatchFailure> UnifyType(const TypeCache &cache, c
 	conflict.template_name = variable.GetName().GetIdentifierName();
 	LogicalType type = LogicalType::SQLNULL;
 	for (auto &candidate : candidates) {
-		const auto candidate_type = TypeValue::GetType(candidate.value);
+		const auto kind = candidate.GetKind();
+		if (kind != VariableCandidate::Kind::UNKNOWN && kind != VariableCandidate::Kind::TYPE) {
+			return Err(CandidateKindFailure(variable));
+		}
+		// An unresolved parameter is the unknown type: it takes the type of the others
+		const auto candidate_type =
+		    kind == VariableCandidate::Kind::UNKNOWN ? LogicalType(LogicalTypeId::UNKNOWN) : candidate.AsType();
 		if (!TryPromote(cache, decimal_width_limit, type, candidate_type)) {
-			conflict.argument = candidate.argument;
 			conflict.inferred_types = {type, candidate_type};
 			return Err(MatchFailure {0, std::move(conflict)});
 		}
@@ -586,11 +623,10 @@ static Result<optional<Value>, MatchFailure> UnifyVariable(const TypeCache &cach
                                                            const RootResolver &root, idx_t variable_idx,
                                                            optional_ptr<const DecimalWidthLimit> decimal_width_limit) {
 	auto &variable = sig.GetVariables()[variable_idx];
-	if (variable.IsPack()) {
-		auto &packs = root.pack_candidates[variable_idx];
-		return UnifyPack(cache, variable, packs, decimal_width_limit);
-	}
 	auto &candidates = root.candidates[variable_idx];
+	if (variable.IsPack()) {
+		return UnifyPack(cache, variable, candidates, decimal_width_limit);
+	}
 	if (variable.IsValue()) {
 		return UnifyValue(variable, candidates);
 	}
@@ -1037,7 +1073,7 @@ FunctionBinder::MatchOverload(TypeCache &cache, idx_t overload, shared_ptr<const
 	auto &arguments = layout->arguments;
 
 	// Step 2: Match the arguments against the patterns and collect the candidates of the variables
-	RootResolver root(sig, arguments.size());
+	RootResolver root(sig.GetVariables().size(), arguments.size());
 	auto unbound = CollectCandidates(sig, call, *layout, root);
 	if (unbound) {
 		return Err(unbound->ToError(overload, std::move(function)));
