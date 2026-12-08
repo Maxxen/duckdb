@@ -182,8 +182,10 @@ struct ArgumentLayout {
 //!    1. legacy_casts: the arguments whose cast is only implicit because of the old_implicit_casting setting.
 //!    2. cast_cost: the sum of the implicit cast costs of the arguments. An argument costs the implicit cast to
 //!       the type it is passed as - and nothing if it is cast explicitly (step 2) and there is no implicit cast to
-//!       that type. A NULL costs the cast of a NULL to the type it is passed as. So an overload that takes the
-//!       arguments as they are comes before one they are cast for: an INTEGER is passed to T rather than to BIGINT.
+//!       that type. A NULL costs the cast of a NULL to the type it is passed as. A cast to another type costs at
+//!       least 1, also if the cast rules have it for free. So an overload that takes the arguments as they are
+//!       comes before one they are cast for: an INTEGER is passed to T rather than to BIGINT, and a DECIMAL(18, 3)
+//!       to DECIMAL(W, S) rather than to DECIMAL(W, 0).
 //!    3. generality: of the overloads that cost the same, the most specific one - how much of the arguments the
 //!       overload leaves to its variables. For every argument, the sizes of what the variables in the type of its
 //!       parameter stand for. A value variable stands for one value and counts 1. A type variable counts the size

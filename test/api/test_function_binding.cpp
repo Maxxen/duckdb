@@ -351,10 +351,11 @@ TEST_CASE("A value the type of a parameter declares is the one an argument of it
 		REQUIRE(selection.IsSuccess());
 		REQUIRE(selection.GetBinding().layout.arguments[0].type == LogicalType::DECIMAL(18, 0));
 		REQUIRE(selection.GetBinding().GetValueVariable("W") == Value::BIGINT(18));
-		// one of another scale is not passed as one of it
+		// one of another scale is cast to one of it, as the cast rules allow
 		selection = FunctionBinder::SelectFunction(*con.context, integral, {LogicalType::DECIMAL(18, 3)});
-		REQUIRE(GetMismatches(selection)[0].GetType() == FunctionMismatch::Type::INCOMPATIBLE_ARGUMENT);
-		REQUIRE(GetMismatches(selection)[0].Cast<FunctionMismatch::IncompatibleArgument>().argument == 0);
+		REQUIRE(selection.IsSuccess());
+		REQUIRE(selection.GetBinding().layout.arguments[0].type == LogicalType::DECIMAL(18, 0));
+		REQUIRE(selection.GetBinding().rank.cast_cost == 1);
 		// a number is passed as the decimal that holds it, and a NULL says nothing
 		selection = FunctionBinder::SelectFunction(*con.context, integral, {LogicalType::INTEGER});
 		REQUIRE(selection.IsSuccess());

@@ -188,26 +188,6 @@ static optional<child_list_t<Value>> CoerceToKindOf(const TypePatternType &pat, 
 	return nullopt;
 }
 
-//! Whether the pattern uses a variable of the signature, at any depth
-static bool UsesVariable(const TypePattern &pat) {
-	switch (pat.GetKind()) {
-	case TypePattern::Kind::VARIABLE:
-		return true;
-	case TypePattern::Kind::LITERAL:
-		return false;
-	case TypePattern::Kind::EXPANSION:
-		return UsesVariable(pat.Cast<TypePatternExpansion>().pattern);
-	case TypePattern::Kind::TYPE:
-		break;
-	}
-	for (auto &part : pat.Cast<TypePatternType>().parts) {
-		if (UsesVariable(part.second)) {
-			return true;
-		}
-	}
-	return false;
-}
-
 //! Whether the pattern is ANY by itself: it takes the type of its argument
 static bool IsAny(const TypePattern &pat) {
 	if (pat.GetKind() != TypePattern::Kind::TYPE) {
@@ -233,8 +213,6 @@ public:
 	virtual void ResolveVariable(idx_t variable, const Value &part) = 0;
 	//! A pack is bound to its members, each with the label of the part it is
 	virtual void ResolvePack(idx_t variable, const child_list_t<Value> &members) = 0;
-	//! A value the pattern gives is paired with another value: DECIMAL(18, 3) with DECIMAL(W, 0)
-	virtual void MismatchLiteral() = 0;
 };
 
 //! What an argument binds a variable to
@@ -249,7 +227,7 @@ class RootResolver : public VariableResolver {
 public:
 	RootResolver(const FunctionSignature &sig_p, idx_t argument_count)
 	    : sig(sig_p), candidates(sig_p.GetVariables().size()), pack_candidates(sig_p.GetVariables().size()),
-	      has_literal_mismatch(argument_count, false), binds_type_variable(argument_count, false) {
+	      binds_type_variable(argument_count, false) {
 	}
 
 	void ResolveVariable(idx_t variable, const Value &part) override {
@@ -289,10 +267,6 @@ public:
 		}
 	}
 
-	void MismatchLiteral() override {
-		has_literal_mismatch[current_argument->layout_index] = true;
-	}
-
 public:
 	const FunctionSignature &sig;
 	//! The argument that is matched
@@ -301,8 +275,6 @@ public:
 	vector<vector<VariableCandidate>> candidates;
 	//! The same for the packs: every candidate is a whole pack
 	vector<vector<child_list_t<Value>>> pack_candidates;
-	//! The arguments that do not have a value their pattern gives, by their index in the layout
-	vector<bool> has_literal_mismatch;
 	//! The arguments that bind a type variable, by their index in the layout
 	vector<bool> binds_type_variable;
 };
@@ -357,10 +329,6 @@ public:
 		parent.ResolvePack(variable, pack_members);
 	}
 
-	void MismatchLiteral() override {
-		parent.MismatchLiteral();
-	}
-
 private:
 	VariableResolver &parent;
 	const vector<idx_t> &packs;
@@ -369,6 +337,8 @@ private:
 	idx_t member_count = 0;
 };
 
+//! Match an argument against a pattern and bind the variables of the pattern to the parts they are paired with. A
+//! value the pattern gives binds nothing: the cast decides
 static void Collect(const TypePattern &pat, const Value &arg, VariableResolver &resolver) {
 	switch (pat.GetKind()) {
 	case TypePattern::Kind::VARIABLE: {
@@ -435,15 +405,7 @@ static void Collect(const TypePattern &pat, const Value &arg, VariableResolver &
 		}
 
 		for (idx_t part_idx = 0; part_idx < fixed_count; part_idx++) {
-			auto &pat_part = pat_parts[part_idx].second;
-			auto &typ_part = taken_parts[part_idx];
-			if (pat_part.GetKind() != TypePattern::Kind::LITERAL) {
-				Collect(pat_part, typ_part, resolver);
-			} else if (arg_typ.GetName() == pat_typ.name &&
-			           !Value::NotDistinctFrom(pat_part.Cast<TypePatternLiteral>().literal.ToValue(), typ_part)) {
-				// A value the pattern gives: a type of its kind has that value
-				resolver.MismatchLiteral();
-			}
+			Collect(pat_parts[part_idx].second, taken_parts[part_idx], resolver);
 		}
 		if (has_expansion && arg_typ.id() == LogicalTypeId::UNKNOWN) {
 			// The pack is left to an unresolved parameter
@@ -975,20 +937,19 @@ static optional<LogicalType> ParameterType(TypeCache &cache, const TypePattern &
 }
 
 //! What it costs to pass an argument as the type of its parameter - nothing if it cannot be passed
-static optional<int64_t> ArgumentCastCost(TypeCache &cache, const TypePattern &arg_pat, const LogicalType &arg_type,
-                                          const LogicalType &param_type, bool has_literal_mismatch,
+static optional<int64_t> ArgumentCastCost(TypeCache &cache, const LogicalType &arg_type, const LogicalType &param_type,
                                           bool binds_type_variable) {
 	if (arg_type.id() == LogicalTypeId::UNKNOWN) {
 		// An unresolved parameter only needs a type
 		return 0;
 	}
-	if (has_literal_mismatch && UsesVariable(arg_pat)) {
-		// No value is cast to the one a pattern with variables gives
-		return nullopt;
-	}
 	auto cost = ImplicitCastCost(cache.GetContext(), arg_type, param_type);
 	if (!cost && IsPassedToVariableLegacy(binds_type_variable)) {
 		return 0;
+	}
+	if (cost && *cost == 0 && arg_type != param_type) {
+		// No cast is free: an argument is passed as its own type before another type of its kind
+		return 1;
 	}
 	return cost;
 }
@@ -1026,9 +987,7 @@ static Result<FunctionRank, MatchFailure> PassArguments(TypeCache &cache, const 
 				// Such an argument only needs a type
 				cost = 0;
 			} else if (param_type) {
-				const auto arg_idx = arg.layout_index;
-				cost = ArgumentCastCost(cache, arg_pat, arg.type, *param_type, root.has_literal_mismatch[arg_idx],
-				                        root.binds_type_variable[arg_idx]);
+				cost = ArgumentCastCost(cache, arg.type, *param_type, root.binds_type_variable[arg.layout_index]);
 			}
 			if (!cost) {
 				if (!mismatch) {
