@@ -211,13 +211,16 @@ struct VariableCandidate {
 	enum class Kind : uint8_t { UNKNOWN = 0, TYPE, VALUE, PACK };
 
 public:
-	VariableCandidate() : kind(Kind::UNKNOWN) {
+	explicit VariableCandidate(optional_idx argument_p) : kind(Kind::UNKNOWN), argument(argument_p) {
 	}
-	explicit VariableCandidate(LogicalType type_p) : kind(Kind::TYPE), type(std::move(type_p)) {
+	VariableCandidate(LogicalType type_p, optional_idx argument_p)
+	    : kind(Kind::TYPE), type(std::move(type_p)), argument(argument_p) {
 	}
-	explicit VariableCandidate(Value value_p) : kind(Kind::VALUE), value(std::move(value_p)) {
+	VariableCandidate(Value value_p, optional_idx argument_p)
+	    : kind(Kind::VALUE), value(std::move(value_p)), argument(argument_p) {
 	}
-	explicit VariableCandidate(child_list_t<LogicalType> pack_p) : kind(Kind::PACK), pack(std::move(pack_p)) {
+	VariableCandidate(child_list_t<LogicalType> pack_p, optional_idx argument_p)
+	    : kind(Kind::PACK), pack(std::move(pack_p)), argument(argument_p) {
 	}
 
 	auto GetKind() const -> VariableCandidate::Kind {
@@ -237,6 +240,9 @@ public:
 		D_ASSERT(kind == Kind::PACK);
 		return pack;
 	}
+	auto GetArgument() const -> optional_idx {
+		return argument;
+	}
 
 private:
 	Kind kind;
@@ -247,7 +253,7 @@ private:
 	child_list_t<LogicalType> pack;
 
 	//! The argument of the call that binds it - invalid for the default of a parameter
-	// optional_idx argument; // TODO: Drop this for now.
+	optional_idx argument;
 };
 
 //! Receives what the variables of a pattern are bound to while an argument is matched against it
@@ -297,14 +303,14 @@ public:
 	}
 	//! Binds the packs to their members. A pack that some part bound no member of is not bound: returns whether
 	//! every pack is
-	bool Finish() {
+	bool Finish(optional_idx argument_idx) {
 		bool is_complete = true;
 		for (idx_t i = 0; i < packs.size(); i++) {
 			if (members[i].size() != member_count) {
 				is_complete = false;
 				continue;
 			}
-			parent.ResolveVariable(packs[i], VariableCandidate(members[i]));
+			parent.ResolveVariable(packs[i], VariableCandidate(members[i], argument_idx));
 		}
 		return is_complete;
 	}
@@ -336,20 +342,20 @@ private:
 
 //! Match an argument against a pattern and bind the variables of the pattern to the parts they are paired with. A
 //! value the pattern gives binds nothing: the cast decides. Returns whether a variable is bound to a type
-static bool Collect(const TypePattern &pat, const Value &arg, VariableResolver &resolver) {
+static bool Collect(const TypePattern &pat, const Value &arg, optional_idx argument_idx, VariableResolver &resolver) {
 	switch (pat.GetKind()) {
 	case TypePattern::Kind::VARIABLE: {
 		auto &var = pat.Cast<TypePatternVariable>();
 
 		// Resolve this part: a value, or a type - unknown for an unresolved parameter in its place
 		if (arg.type().id() != LogicalTypeId::TYPE) {
-			resolver.ResolveVariable(var.index, VariableCandidate(arg));
+			resolver.ResolveVariable(var.index, VariableCandidate(arg, argument_idx));
 			return false;
 		}
 		if (TypeValue::GetType(arg).id() == LogicalTypeId::UNKNOWN) {
-			resolver.ResolveVariable(var.index, VariableCandidate());
+			resolver.ResolveVariable(var.index, VariableCandidate(argument_idx));
 		} else {
-			resolver.ResolveVariable(var.index, VariableCandidate(TypeValue::GetType(arg)));
+			resolver.ResolveVariable(var.index, VariableCandidate(TypeValue::GetType(arg), argument_idx));
 		}
 		return true;
 	}
@@ -412,7 +418,7 @@ static bool Collect(const TypePattern &pat, const Value &arg, VariableResolver &
 
 		bool binds_type = false;
 		for (idx_t part_idx = 0; part_idx < fixed_count; part_idx++) {
-			if (Collect(pat_parts[part_idx].second, taken_parts[part_idx], resolver)) {
+			if (Collect(pat_parts[part_idx].second, taken_parts[part_idx], argument_idx, resolver)) {
 				binds_type = true;
 			}
 		}
@@ -424,7 +430,7 @@ static bool Collect(const TypePattern &pat, const Value &arg, VariableResolver &
 			// A NULL is in the place of the packs: it says no members
 			auto &exp = pat_parts.back().second.Cast<TypePatternExpansion>();
 			for (auto &pack : exp.packs) {
-				resolver.ResolveVariable(pack, VariableCandidate(LogicalType::SQLNULL));
+				resolver.ResolveVariable(pack, VariableCandidate(LogicalType::SQLNULL, argument_idx));
 			}
 		} else if (has_expansion) {
 			// The parts the others leave are the members of the packs
@@ -432,12 +438,12 @@ static bool Collect(const TypePattern &pat, const Value &arg, VariableResolver &
 			PackResolver pack_resolver(resolver, exp.packs);
 			for (auto &[typ_label, typ_part] : typ_parts) {
 				pack_resolver.NextMember(typ_label);
-				if (Collect(exp.pattern, typ_part, pack_resolver)) {
+				if (Collect(exp.pattern, typ_part, argument_idx, pack_resolver)) {
 					binds_type = true;
 				}
 			}
 			// Now resolve the collected packs
-			pack_resolver.Finish();
+			pack_resolver.Finish(argument_idx);
 		}
 		return binds_type;
 	}
@@ -573,6 +579,7 @@ static Result<optional<Value>, MatchFailure> UnifyValue(const TypeVariable &vari
 		} else if (!Value::NotDistinctFrom(*found, value)) {
 			FunctionMismatch::TemplateDeduction conflict;
 			conflict.template_name = variable.GetName().GetIdentifierName();
+			conflict.argument = candidate.GetArgument();
 			conflict.inferred_values = {*found, value};
 			return Err(MatchFailure {0, std::move(conflict)});
 		}
@@ -609,6 +616,7 @@ static Result<optional<Value>, MatchFailure> UnifyType(const TypeCache &cache, c
 		const auto candidate_type =
 		    kind == VariableCandidate::Kind::UNKNOWN ? LogicalType(LogicalTypeId::UNKNOWN) : candidate.AsType();
 		if (!TryPromote(cache, decimal_width_limit, type, candidate_type)) {
+			conflict.argument = candidate.GetArgument();
 			conflict.inferred_types = {type, candidate_type};
 			return Err(MatchFailure {0, std::move(conflict)});
 		}
@@ -909,20 +917,24 @@ static optional<MatchFailure> CollectCandidates(const FunctionSignature &sig, co
 			// Without arguments the packs are empty
 			auto &exp = pat.Cast<TypePatternExpansion>();
 			PackResolver pack_resolver(root, exp.packs);
+			optional_idx last_argument;
 			for (auto &arg : arguments) {
 				auto &call_index = arg.call_index;
+				last_argument = call_index;
 				pack_resolver.NextMember(call_index.IsValid() ? call.GetArgument(call_index.GetIndex()).name
 				                                              : Identifier());
-				binds_type_variable[arg.layout_index] = Collect(exp.pattern, Value::TYPE(arg.type), pack_resolver);
+				binds_type_variable[arg.layout_index] =
+				    Collect(exp.pattern, Value::TYPE(arg.type), call_index, pack_resolver);
 				if (!pack_resolver.BoundMember()) {
 					return UnboundPackFailure(arg, param_idx);
 				}
 			}
-			pack_resolver.Finish();
+			// The packs are bound by all of the arguments: the last one stands for them
+			pack_resolver.Finish(last_argument);
 		} else {
 			// One argument - or every argument of "*args T", matched against the same pattern
 			for (auto &arg : arguments) {
-				binds_type_variable[arg.layout_index] = Collect(pat, Value::TYPE(arg.type), root);
+				binds_type_variable[arg.layout_index] = Collect(pat, Value::TYPE(arg.type), arg.call_index, root);
 			}
 		}
 	}
