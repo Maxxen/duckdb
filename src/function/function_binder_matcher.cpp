@@ -197,14 +197,6 @@ static bool IsAny(const TypePattern &pat) {
 	return pat_type.parts.empty() && pat.GetBuiltinType() == LogicalTypeId::ANY;
 }
 
-//! Legacy rule, to be removed: an argument that does not cast implicitly to the type of its parameter is passed
-//! anyway, and cast explicitly, if it binds a type variable of the parameter - e.g. a BOOLEAN[] passed with
-//! an INTEGER[] to (T[], T[]). A value variable does not pass it: a DOUBLE[3] is no FLOAT[N]. This is the only
-//! place the rule lives: disable it here
-static bool IsPassedToVariableLegacy(bool binds_type_variable) {
-	return binds_type_variable;
-}
-
 //! What an argument binds a variable to: a type, a value, or for a pack its members. An unresolved parameter in the
 //! place of any of them is unknown
 struct VariableCandidate {
@@ -292,27 +284,14 @@ public:
 		label = label_p;
 		member_count++;
 	}
-	//! Whether the part that was taken last bound a member of every pack
-	bool BoundMember() const {
-		for (auto &pack_members : members) {
-			if (pack_members.size() != member_count) {
-				return false;
-			}
-		}
-		return true;
-	}
-	//! Binds the packs to their members. A pack that some part bound no member of is not bound: returns whether
-	//! every pack is
-	bool Finish(optional_idx argument_idx) {
-		bool is_complete = true;
+	//! Binds the packs to their members. A pack that some part bound no member of is not bound
+	void Finish(optional_idx argument_idx) {
 		for (idx_t i = 0; i < packs.size(); i++) {
 			if (members[i].size() != member_count) {
-				is_complete = false;
 				continue;
 			}
 			parent.ResolveVariable(packs[i], VariableCandidate(members[i], argument_idx));
 		}
-		return is_complete;
 	}
 
 	void ResolveVariable(idx_t variable, VariableCandidate candidate) override {
@@ -341,8 +320,8 @@ private:
 };
 
 //! Match an argument against a pattern and bind the variables of the pattern to the parts they are paired with. A
-//! value the pattern gives binds nothing: the cast decides. Returns whether a variable is bound to a type
-static bool Collect(const TypePattern &pat, const Value &arg, optional_idx argument_idx, VariableResolver &resolver) {
+//! value the pattern gives binds nothing: the cast decides
+static void Collect(const TypePattern &pat, const Value &arg, optional_idx argument_idx, VariableResolver &resolver) {
 	switch (pat.GetKind()) {
 	case TypePattern::Kind::VARIABLE: {
 		auto &var = pat.Cast<TypePatternVariable>();
@@ -350,14 +329,14 @@ static bool Collect(const TypePattern &pat, const Value &arg, optional_idx argum
 		// Resolve this part: a value, or a type - unknown for an unresolved parameter in its place
 		if (arg.type().id() != LogicalTypeId::TYPE) {
 			resolver.ResolveVariable(var.index, VariableCandidate(arg, argument_idx));
-			return false;
+			return;
 		}
 		if (TypeValue::GetType(arg).id() == LogicalTypeId::UNKNOWN) {
 			resolver.ResolveVariable(var.index, VariableCandidate(argument_idx));
 		} else {
 			resolver.ResolveVariable(var.index, VariableCandidate(TypeValue::GetType(arg), argument_idx));
 		}
-		return true;
+		return;
 	}
 	case TypePattern::Kind::TYPE: {
 		auto &pat_typ = pat.Cast<TypePatternType>();
@@ -365,14 +344,14 @@ static bool Collect(const TypePattern &pat, const Value &arg, optional_idx argum
 
 		if (pat_parts.empty()) {
 			// No parts, this is ok: the cast decides
-			return false;
+			return;
 		}
 
 		// A NULL or unresolved value is treated as that type
 		const auto typ_value = IsUntyped(arg.type()) ? Value::TYPE(arg.type()) : arg;
 		if (typ_value.type().id() != LogicalTypeId::TYPE) {
 			// Mismatch! A value has no parts
-			return false;
+			return;
 		}
 
 		const auto arg_typ = TypeValue::GetType(typ_value);
@@ -385,7 +364,7 @@ static bool Collect(const TypePattern &pat, const Value &arg, optional_idx argum
 			auto coerced = CoerceToKindOf(pat_typ, arg_typ);
 			if (!coerced) {
 				// Mismatch! A type of another kind has no parts to pair, the cast decides
-				return false;
+				return;
 			}
 			typ_parts = std::move(*coerced);
 		}
@@ -396,7 +375,7 @@ static bool Collect(const TypePattern &pat, const Value &arg, optional_idx argum
 		const auto fixed_count = pat_parts.size() - (has_expansion ? 1 : 0);
 		if (has_expansion ? typ_parts.size() < fixed_count : typ_parts.size() != fixed_count) {
 			// Mismatch! Nothing is bound
-			return false;
+			return;
 		}
 
 		// The parts of the type are paired with the parts of the pattern as arguments are with the parameters of a
@@ -410,17 +389,14 @@ static bool Collect(const TypePattern &pat, const Value &arg, optional_idx argum
 			                                          [&](const auto &typ_part) { return typ_part.first == label; });
 			if (entry == typ_parts.end()) {
 				// Mismatch! The type has no part of the label: nothing is bound
-				return false;
+				return;
 			}
 			taken_parts.push_back(std::move(entry->second));
 			typ_parts.erase(entry);
 		}
 
-		bool binds_type = false;
 		for (idx_t part_idx = 0; part_idx < fixed_count; part_idx++) {
-			if (Collect(pat_parts[part_idx].second, taken_parts[part_idx], argument_idx, resolver)) {
-				binds_type = true;
-			}
+			Collect(pat_parts[part_idx].second, taken_parts[part_idx], argument_idx, resolver);
 		}
 		if (has_expansion && arg_typ.id() == LogicalTypeId::UNKNOWN) {
 			// The pack is left to an unresolved parameter
@@ -438,14 +414,12 @@ static bool Collect(const TypePattern &pat, const Value &arg, optional_idx argum
 			PackResolver pack_resolver(resolver, exp.packs);
 			for (auto &[typ_label, typ_part] : typ_parts) {
 				pack_resolver.NextMember(typ_label);
-				if (Collect(exp.pattern, typ_part, argument_idx, pack_resolver)) {
-					binds_type = true;
-				}
+				Collect(exp.pattern, typ_part, argument_idx, pack_resolver);
 			}
 			// Now resolve the collected packs
 			pack_resolver.Finish(argument_idx);
 		}
-		return binds_type;
+		return;
 	}
 	case TypePattern::Kind::EXPANSION: {
 		throw InternalException("Expansion nodes can only be child nodes");
@@ -454,7 +428,6 @@ static bool Collect(const TypePattern &pat, const Value &arg, optional_idx argum
 	default: // Nothing to resolve
 		break;
 	}
-	return false;
 }
 
 //===--------------------------------------------------------------------===//
@@ -485,12 +458,6 @@ static bool IsOfKind(const LogicalType &type, LogicalTypeId constraint) {
 	return type.GetAlias().empty() && is_of_kind;
 }
 
-//! A candidate that is not what the variable stands for does not determine it
-static MatchFailure CandidateKindFailure(const TypeVariable &variable) {
-	return MatchFailure {
-	    1, FunctionMismatch::TemplateUnresolved {variable.GetName().GetIdentifierName(), variable.IsValue()}};
-}
-
 //! A pack is its members, each unified like a type variable: the tuple of them - the struct, for a named pack. A pack
 //! that only NULLs are passed as is empty
 static Result<optional<Value>, MatchFailure> UnifyPack(const TypeCache &cache, const TypeVariable &variable,
@@ -498,11 +465,8 @@ static Result<optional<Value>, MatchFailure> UnifyPack(const TypeCache &cache, c
                                                        optional_ptr<const DecimalWidthLimit> decimal_width_limit) {
 	auto &name = variable.GetName();
 	const bool is_named = variable.GetMultiplicity() == TypeVariable::Multiplicity::NAMED_PACK;
-	if (candidates.empty()) {
-		// No argument binds the pack: it is not determined
-		return nullopt;
-	}
 	vector<reference<const child_list_t<LogicalType>>> packs;
+	bool is_bound = false;
 	for (auto &candidate : candidates) {
 		const auto kind = candidate.GetKind();
 		if (kind == VariableCandidate::Kind::UNKNOWN) {
@@ -511,12 +475,19 @@ static Result<optional<Value>, MatchFailure> UnifyPack(const TypeCache &cache, c
 		}
 		if (kind == VariableCandidate::Kind::TYPE && candidate.AsType().id() == LogicalTypeId::SQLNULL) {
 			// A NULL argument is in the place of the pack: it says no members
+			is_bound = true;
 			continue;
 		}
 		if (kind != VariableCandidate::Kind::PACK) {
-			return Err(CandidateKindFailure(variable));
+			// Not a pack: it binds nothing
+			continue;
 		}
 		packs.push_back(candidate.AsPack());
+		is_bound = true;
+	}
+	if (!is_bound) {
+		// No argument binds the pack: it is not determined
+		return nullopt;
 	}
 	FunctionMismatch::TemplateDeduction conflict;
 	conflict.template_name = name.GetIdentifierName();
@@ -562,12 +533,9 @@ static Result<optional<Value>, MatchFailure> UnifyValue(const TypeVariable &vari
 			is_unresolved = true;
 			continue;
 		}
-		if (kind == VariableCandidate::Kind::TYPE && candidate.AsType().id() == LogicalTypeId::SQLNULL) {
-			// A NULL argument is in the place of the value: it says none
-			continue;
-		}
 		if (kind != VariableCandidate::Kind::VALUE) {
-			return Err(CandidateKindFailure(variable));
+			// Not a value, like a NULL argument or a type in the place of the value: it says none
+			continue;
 		}
 		auto &value = candidate.AsValue();
 		if (value.type().id() == LogicalTypeId::SQLNULL) {
@@ -600,18 +568,17 @@ static Result<optional<Value>, MatchFailure> UnifyType(const TypeCache &cache, c
                                                        const vector<VariableCandidate> &candidates,
                                                        optional_ptr<const DecimalWidthLimit> decimal_width_limit) {
 	auto &default_type = variable.GetDefault();
-	if (candidates.empty()) {
-		// No argument binds the variable: it is its default, or not determined
-		return default_type;
-	}
 	FunctionMismatch::TemplateDeduction conflict;
 	conflict.template_name = variable.GetName().GetIdentifierName();
 	LogicalType type = LogicalType::SQLNULL;
+	bool is_bound = false;
 	for (auto &candidate : candidates) {
 		const auto kind = candidate.GetKind();
 		if (kind != VariableCandidate::Kind::UNKNOWN && kind != VariableCandidate::Kind::TYPE) {
-			return Err(CandidateKindFailure(variable));
+			// Not a type: it binds nothing
+			continue;
 		}
+		is_bound = true;
 		// An unresolved parameter is the unknown type: it takes the type of the others
 		const auto candidate_type =
 		    kind == VariableCandidate::Kind::UNKNOWN ? LogicalType(LogicalTypeId::UNKNOWN) : candidate.AsType();
@@ -620,6 +587,10 @@ static Result<optional<Value>, MatchFailure> UnifyType(const TypeCache &cache, c
 			conflict.inferred_types = {type, candidate_type};
 			return Err(MatchFailure {0, std::move(conflict)});
 		}
+	}
+	if (!is_bound) {
+		// No argument binds the variable: it is its default, or not determined
+		return default_type;
 	}
 	// throws for an unresolved parameter
 	type = LogicalType::NormalizeType(type);
@@ -643,16 +614,62 @@ static Result<optional<Value>, MatchFailure> UnifyVariable(const TypeCache &cach
 	return UnifyType(cache, variable, candidates, decimal_width_limit);
 }
 
+//! What an argument binds the variables to when it is matched against the pattern of its parameter by itself
+static vector<vector<VariableCandidate>> CollectArgument(const FunctionSignature &sig, const TypePattern &pat,
+                                                         const BoundArgument &arg) {
+	RootResolver root(sig.GetVariables().size());
+	if (pat.GetKind() == TypePattern::Kind::EXPANSION) {
+		// The argument is one member of the packs
+		auto &exp = pat.Cast<TypePatternExpansion>();
+		PackResolver pack_resolver(root, exp.packs);
+		pack_resolver.NextMember(Identifier());
+		Collect(exp.pattern, Value::TYPE(arg.type), arg.call_index, pack_resolver);
+		pack_resolver.Finish(arg.call_index);
+	} else {
+		Collect(pat, Value::TYPE(arg.type), arg.call_index, root);
+	}
+	return std::move(root.candidates);
+}
+
+//! Whether one of the candidates is what the variable stands for: a type, a value or a pack
+static bool SaysVariable(const TypeVariable &variable, const vector<VariableCandidate> &candidates) {
+	auto kind = VariableCandidate::Kind::TYPE;
+	if (variable.IsPack()) {
+		kind = VariableCandidate::Kind::PACK;
+	} else if (variable.IsValue()) {
+		kind = VariableCandidate::Kind::VALUE;
+	}
+	for (auto &candidate : candidates) {
+		if (candidate.GetKind() == kind) {
+			return true;
+		}
+	}
+	return false;
+}
+
 //! An argument that is passed as a variable that is not determined, without saying what the variable is, cannot be
-//! passed: the first one is reported. Nothing if there is no such argument
-static optional<MatchFailure> UnboundArgumentFailure(const FunctionSignature &sig, const TypeVariable &variable,
+//! passed: the first one is reported, at the distance of how many there are. Nothing if there is no such argument
+static optional<MatchFailure> UnboundArgumentFailure(const FunctionSignature &sig, const vector<idx_t> &undetermined,
                                                      const ArgumentLayout &layout) {
+	auto &variables = sig.GetVariables();
 	optional<FunctionMismatch::IncompatibleArgument> first;
 	idx_t count = 0;
 	for (idx_t param_idx = 0; param_idx < layout.GetParameterCount(); param_idx++) {
 		auto &pat = sig.GetParameter(param_idx).GetTypeName();
 		for (auto &arg : layout.GetArguments(param_idx)) {
-			if (arg.IsDefaultArgument() || IsUntyped(arg.type) || !pat.Contains(variable.GetName())) {
+			if (arg.IsDefaultArgument() || IsUntyped(arg.type)) {
+				continue;
+			}
+			const auto own_candidates = CollectArgument(sig, pat, arg);
+			bool is_unbound = false;
+			for (auto variable_idx : undetermined) {
+				auto &variable = variables[variable_idx];
+				if (pat.Contains(variable.GetName()) && !SaysVariable(variable, own_candidates[variable_idx])) {
+					is_unbound = true;
+					break;
+				}
+			}
+			if (!is_unbound) {
 				continue;
 			}
 			if (!first) {
@@ -706,24 +723,27 @@ static Result<vector<Value>, MatchFailure> Unify(const TypeCache &cache, const F
 
 	// Step 3: Check that all variables are resolved.
 	vector<Value> resolved;
+	vector<idx_t> undetermined;
 	resolved.reserve(variables.size());
 	for (idx_t variable_idx = 0; variable_idx < variables.size(); variable_idx++) {
-		auto &variable = variables[variable_idx];
 		auto &unified = unified_variables[variable_idx];
 		if (unified) {
 			resolved.push_back(*unified);
-			continue;
+		} else {
+			undetermined.push_back(variable_idx);
 		}
-		auto unbound = UnboundArgumentFailure(sig, variable, layout);
-		if (unbound) {
-			return Err(std::move(*unbound));
-		}
-		// Nothing says what the variable is: as far from matching as one argument that cannot be passed
-		return Err(MatchFailure {
-		    1, FunctionMismatch::TemplateUnresolved {variable.GetName().GetIdentifierName(), variable.IsValue()}});
 	}
-
-	return std::move(resolved);
+	if (undetermined.empty()) {
+		return std::move(resolved);
+	}
+	auto unbound = UnboundArgumentFailure(sig, undetermined, layout);
+	if (unbound) {
+		return Err(std::move(*unbound));
+	}
+	// Nothing says what the first one is: as far from matching as one argument that cannot be passed
+	auto &variable = variables[undetermined[0]];
+	return Err(MatchFailure {
+	    1, FunctionMismatch::TemplateUnresolved {variable.GetName().GetIdentifierName(), variable.IsValue()}});
 }
 
 //===--------------------------------------------------------------------===//
@@ -897,18 +917,11 @@ static optional<Value> Substitute(const TypePattern &pat, TypeCache &cache, cons
 //! allows: more than any other cast costs
 static constexpr int64_t OLD_IMPLICIT_CAST_COST = 10000000000;
 
-//! An argument of an expansion that binds no member of its packs cannot be passed
-static MatchFailure UnboundPackFailure(const BoundArgument &arg, idx_t parameter_index) {
-	return MatchFailure {
-	    1, FunctionMismatch::IncompatibleArgument {arg.call_index.GetIndex(), parameter_index, LogicalType(), true}};
-}
-
 //! Match the arguments against the patterns of their parameters and collect the candidates of the variables. An
-//! argument of an expansion is the only one that says its member of the packs: one that binds none cannot be passed.
-//! "binds_type_variable" is set for the arguments that bind a variable to a type, by their index in the layout
-static optional<MatchFailure> CollectCandidates(const FunctionSignature &sig, const FunctionCallArguments &call,
-                                                const ArgumentLayout &layout, RootResolver &root,
-                                                vector<bool> &binds_type_variable) {
+//! argument of an expansion is the only one that says its member of the packs: if one binds none, the packs are not
+//! bound
+static void CollectCandidates(const FunctionSignature &sig, const FunctionCallArguments &call,
+                              const ArgumentLayout &layout, RootResolver &root) {
 	for (idx_t param_idx = 0; param_idx < layout.GetParameterCount(); param_idx++) {
 		auto arguments = layout.GetArguments(param_idx);
 		auto &pat = sig.GetParameter(param_idx).GetTypeName();
@@ -923,29 +936,24 @@ static optional<MatchFailure> CollectCandidates(const FunctionSignature &sig, co
 				last_argument = call_index;
 				pack_resolver.NextMember(call_index.IsValid() ? call.GetArgument(call_index.GetIndex()).name
 				                                              : Identifier());
-				binds_type_variable[arg.layout_index] =
-				    Collect(exp.pattern, Value::TYPE(arg.type), call_index, pack_resolver);
-				if (!pack_resolver.BoundMember()) {
-					return UnboundPackFailure(arg, param_idx);
-				}
+				Collect(exp.pattern, Value::TYPE(arg.type), call_index, pack_resolver);
 			}
 			// The packs are bound by all of the arguments: the last one stands for them
 			pack_resolver.Finish(last_argument);
 		} else {
 			// One argument - or every argument of "*args T", matched against the same pattern
 			for (auto &arg : arguments) {
-				binds_type_variable[arg.layout_index] = Collect(pat, Value::TYPE(arg.type), arg.call_index, root);
+				Collect(pat, Value::TYPE(arg.type), arg.call_index, root);
 			}
 		}
 	}
-	return nullopt;
 }
 
 //! The limit bounds the DECIMAL widths the call constructs, not the ones its arguments have: a type that is made of
-//! what the arguments bind is at most as wide as the widest of them. The limit that allows for that width, if the
-//! arguments are wider than the limit there is
-static optional<DecimalWidthLimit> InputWidthLimit(const TypeCache &cache, const vector<BoundArgument> &arguments,
-                                                   optional_ptr<const DecimalWidthLimit> decimal_width_limit) {
+//! what the arguments bind is at most as wide as the widest of them. Returns the limit there is, or the one that
+//! allows for that width if the arguments are wider
+static DecimalWidthLimit InputWidthLimit(const TypeCache &cache, const vector<BoundArgument> &arguments,
+                                         optional_ptr<const DecimalWidthLimit> decimal_width_limit) {
 	uint32_t max_input_width = 0;
 	for (auto &argument : arguments) {
 		TypeVisitor::Contains(argument.type, [&](const LogicalType &type) {
@@ -958,7 +966,7 @@ static optional<DecimalWidthLimit> InputWidthLimit(const TypeCache &cache, const
 	const auto width_limit =
 	    decimal_width_limit ? *decimal_width_limit : DecimalWidthLimit::FromSetting(cache.GetContext());
 	if (max_input_width <= width_limit.width) {
-		return nullopt;
+		return width_limit;
 	}
 	return DecimalWidthLimit(width_limit.ResultWidth(max_input_width), width_limit.hint);
 }
@@ -985,16 +993,13 @@ static optional<LogicalType> ParameterType(TypeCache &cache, const TypePattern &
 }
 
 //! What it costs to pass an argument as the type of its parameter - nothing if it cannot be passed
-static optional<int64_t> ArgumentCastCost(TypeCache &cache, const LogicalType &arg_type, const LogicalType &param_type,
-                                          bool binds_type_variable) {
+static optional<int64_t> ArgumentCastCost(TypeCache &cache, const LogicalType &arg_type,
+                                          const LogicalType &param_type) {
 	if (arg_type.id() == LogicalTypeId::UNKNOWN) {
 		// An unresolved parameter only needs a type
 		return 0;
 	}
 	auto cost = ImplicitCastCost(cache.GetContext(), arg_type, param_type);
-	if (!cost && IsPassedToVariableLegacy(binds_type_variable)) {
-		return 0;
-	}
 	if (cost && *cost == 0 && arg_type != param_type) {
 		// No cast is free: an argument is passed as its own type before another type of its kind
 		return 1;
@@ -1002,11 +1007,50 @@ static optional<int64_t> ArgumentCastCost(TypeCache &cache, const LogicalType &a
 	return cost;
 }
 
+//! Legacy rule, to be removed: an argument that does not cast implicitly to the type of its parameter is passed
+//! anyway, and cast explicitly, if it casts to the type the parameter is with the variables as the argument alone
+//! binds them - e.g. a BOOLEAN[] passed with an INTEGER[] to (T[], T[]) is a BOOLEAN[] by itself. An INTEGER[4] is
+//! no T[3] by itself either. This is the only place the rule lives: disable it here
+static bool IsPassedToVariableLegacy(TypeCache &cache, const FunctionSignature &sig,
+                                     const vector<vector<VariableCandidate>> &candidates, const vector<Value> &resolved,
+                                     const TypePattern &arg_pat, const BoundArgument &arg,
+                                     optional_ptr<const TypePatternExpansion> expansion, idx_t member,
+                                     optional_ptr<const DecimalWidthLimit> parameter_width_limit) {
+	auto &variables = sig.GetVariables();
+	vector<Value> own_resolved = resolved;
+	bool binds_variable = false;
+	for (idx_t variable_idx = 0; variable_idx < variables.size(); variable_idx++) {
+		vector<VariableCandidate> own_candidates;
+		for (auto &candidate : candidates[variable_idx]) {
+			if (candidate.GetArgument() == arg.call_index) {
+				own_candidates.push_back(candidate);
+			}
+		}
+		if (own_candidates.empty()) {
+			continue;
+		}
+		auto unified = UnifyVariable(cache, variables[variable_idx], own_candidates, parameter_width_limit);
+		if (!unified || !*unified) {
+			return false;
+		}
+		own_resolved[variable_idx] = std::move(**unified);
+		binds_variable = true;
+	}
+	if (!binds_variable) {
+		// The parameter is the same type without what the other arguments bind
+		return false;
+	}
+	Generality generality(sig);
+	auto own_type =
+	    ParameterType(cache, arg_pat, arg.type, expansion, member, own_resolved, generality, parameter_width_limit);
+	return own_type && ImplicitCastCost(cache.GetContext(), arg.type, *own_type);
+}
+
 //! Construct the types of the parameters from their patterns and the variables, and pass the arguments as them:
 //! every argument has to cast to the type of its parameter. Returns how well the arguments match
 static Result<FunctionRank, MatchFailure> PassArguments(TypeCache &cache, const FunctionSignature &sig,
                                                         const FunctionCallArguments &call, ArgumentLayout &layout,
-                                                        const vector<bool> &binds_type_variable,
+                                                        const vector<vector<VariableCandidate>> &candidates,
                                                         const vector<Value> &resolved, bool explicit_casts,
                                                         optional_ptr<const DecimalWidthLimit> parameter_width_limit) {
 	FunctionRank rank;
@@ -1035,7 +1079,11 @@ static Result<FunctionRank, MatchFailure> PassArguments(TypeCache &cache, const 
 				// Such an argument only needs a type
 				cost = 0;
 			} else if (param_type) {
-				cost = ArgumentCastCost(cache, arg.type, *param_type, binds_type_variable[arg.layout_index]);
+				cost = ArgumentCastCost(cache, arg.type, *param_type);
+				if (!cost && IsPassedToVariableLegacy(cache, sig, candidates, resolved, arg_pat, arg, expansion,
+				                                      member_idx, parameter_width_limit)) {
+					cost = 0;
+				}
 			}
 			if (!cost) {
 				if (!mismatch) {
@@ -1086,11 +1134,7 @@ FunctionBinder::MatchOverload(TypeCache &cache, idx_t overload, shared_ptr<const
 
 	// Step 2: Match the arguments against the patterns and collect the candidates of the variables
 	RootResolver root(sig.GetVariables().size());
-	vector<bool> binds_type_variable(arguments.size(), false);
-	auto unbound = CollectCandidates(sig, call, *layout, root, binds_type_variable);
-	if (unbound) {
-		return Err(unbound->ToError(overload, std::move(function)));
-	}
+	CollectCandidates(sig, call, *layout, root);
 
 	// Step 3: Unify the candidates of the variables
 	auto unified = Unify(cache, sig, root.candidates, *layout, decimal_width_limit);
@@ -1099,11 +1143,9 @@ FunctionBinder::MatchOverload(TypeCache &cache, idx_t overload, shared_ptr<const
 	}
 
 	// Step 4: Construct the final types from the patterns and variables, and cast the arguments to them
-	const auto input_width_limit = InputWidthLimit(cache, arguments, decimal_width_limit);
-	const auto parameter_width_limit =
-	    input_width_limit ? optional_ptr<const DecimalWidthLimit>(&*input_width_limit) : decimal_width_limit;
+	const auto parameter_width_limit = InputWidthLimit(cache, arguments, decimal_width_limit);
 	auto rank =
-	    PassArguments(cache, sig, call, *layout, binds_type_variable, *unified, explicit_casts, parameter_width_limit);
+	    PassArguments(cache, sig, call, *layout, root.candidates, *unified, explicit_casts, &parameter_width_limit);
 	if (!rank) {
 		return Err(rank.GetError().ToError(overload, std::move(function)));
 	}
