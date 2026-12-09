@@ -87,15 +87,15 @@ struct ArgumentLayout {
 	}
 	//! The arguments a parameter receives - none for a variadic parameter that the call passes nothing to. Not the
 	//! checked array_ptr: a call without arguments has no array to point to
-	array_ptr<const BoundArgument> GetArguments(idx_t parameter_index) const {
+	unsafe_array_ptr<const BoundArgument> GetArguments(idx_t parameter_index) const {
 		const auto first = parameter_offsets[parameter_index];
 		const auto count = parameter_offsets[parameter_index + 1] - first;
-		return array_ptr<const BoundArgument>(arguments.data() + first, count);
+		return unsafe_array_ptr<const BoundArgument>(arguments.data() + first, count);
 	}
-	array_ptr<BoundArgument> GetArguments(idx_t parameter_index) {
+	unsafe_array_ptr<BoundArgument> GetArguments(idx_t parameter_index) {
 		const auto first = parameter_offsets[parameter_index];
 		const auto count = parameter_offsets[parameter_index + 1] - first;
-		return array_ptr<BoundArgument>(arguments.data() + first, count);
+		return unsafe_array_ptr<BoundArgument>(arguments.data() + first, count);
 	}
 
 	//! The types the arguments are passed as

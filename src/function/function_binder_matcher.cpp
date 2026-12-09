@@ -420,9 +420,14 @@ static bool Collect(const TypePattern &pat, const Value &arg, VariableResolver &
 			// The pack is left to an unresolved parameter
 			throw ParameterNotResolvedException();
 		}
-		if (has_expansion && arg_typ.id() != LogicalTypeId::SQLNULL) {
-			// The parts the others leave are the members of the packs. A NULL has none and binds no pack: a pack that
-			// nothing binds is empty
+		if (has_expansion && arg_typ.id() == LogicalTypeId::SQLNULL) {
+			// A NULL is in the place of the packs: it says no members
+			auto &exp = pat_parts.back().second.Cast<TypePatternExpansion>();
+			for (auto &pack : exp.packs) {
+				resolver.ResolveVariable(pack, VariableCandidate(LogicalType::SQLNULL));
+			}
+		} else if (has_expansion) {
+			// The parts the others leave are the members of the packs
 			auto &exp = pat_parts.back().second.Cast<TypePatternExpansion>();
 			PackResolver pack_resolver(resolver, exp.packs);
 			for (auto &[typ_label, typ_part] : typ_parts) {
@@ -480,35 +485,42 @@ static MatchFailure CandidateKindFailure(const TypeVariable &variable) {
 	    1, FunctionMismatch::TemplateUnresolved {variable.GetName().GetIdentifierName(), variable.IsValue()}};
 }
 
-//! A pack is its members, each unified like a type variable: the tuple of them - the struct, for a named pack
+//! A pack is its members, each unified like a type variable: the tuple of them - the struct, for a named pack. A pack
+//! that only NULLs are passed as is empty
 static Result<optional<Value>, MatchFailure> UnifyPack(const TypeCache &cache, const TypeVariable &variable,
                                                        const vector<VariableCandidate> &candidates,
                                                        optional_ptr<const DecimalWidthLimit> decimal_width_limit) {
 	auto &name = variable.GetName();
 	const bool is_named = variable.GetMultiplicity() == TypeVariable::Multiplicity::NAMED_PACK;
 	if (candidates.empty()) {
-		// No argument binds the pack, see Unify
+		// No argument binds the pack: it is not determined
 		return nullopt;
 	}
+	vector<reference<const child_list_t<LogicalType>>> packs;
 	for (auto &candidate : candidates) {
-		if (candidate.GetKind() == VariableCandidate::Kind::UNKNOWN) {
+		const auto kind = candidate.GetKind();
+		if (kind == VariableCandidate::Kind::UNKNOWN) {
 			// The pack is left to an unresolved parameter
 			throw ParameterNotResolvedException();
 		}
-		if (candidate.GetKind() != VariableCandidate::Kind::PACK) {
+		if (kind == VariableCandidate::Kind::TYPE && candidate.AsType().id() == LogicalTypeId::SQLNULL) {
+			// A NULL argument is in the place of the pack: it says no members
+			continue;
+		}
+		if (kind != VariableCandidate::Kind::PACK) {
 			return Err(CandidateKindFailure(variable));
 		}
+		packs.push_back(candidate.AsPack());
 	}
 	FunctionMismatch::TemplateDeduction conflict;
 	conflict.template_name = name.GetIdentifierName();
 	child_list_t<LogicalType> members;
-	auto &first_pack = candidates[0].AsPack();
-	const auto member_count = first_pack.size();
+	const auto member_count = packs.empty() ? 0 : packs[0].get().size();
 	for (idx_t member_idx = 0; member_idx < member_count; member_idx++) {
-		auto &label = first_pack[member_idx].first;
+		auto &label = packs[0].get()[member_idx].first;
 		LogicalType type = LogicalType::SQLNULL;
-		for (auto &candidate : candidates) {
-			auto &pack = candidate.AsPack();
+		for (auto &pack_ref : packs) {
+			auto &pack = pack_ref.get();
 			// Every candidate has the same members, by their labels
 			if (pack.size() != member_count || pack[member_idx].first != label) {
 				return Err(MatchFailure {0, std::move(conflict)});
@@ -623,29 +635,16 @@ static Result<optional<Value>, MatchFailure> UnifyVariable(const TypeCache &cach
 	return UnifyType(cache, variable, candidates, decimal_width_limit);
 }
 
-//! Whether a pattern uses a variable that is not determined
-static bool UsesUndetermined(const FunctionSignature &sig, const TypePattern &pat,
-                             const vector<optional<Value>> &resolved) {
-	auto &variables = sig.GetVariables();
-	for (idx_t variable_idx = 0; variable_idx < variables.size(); variable_idx++) {
-		if (!resolved[variable_idx] && pat.Contains(variables[variable_idx].GetName())) {
-			return true;
-		}
-	}
-	return false;
-}
-
 //! An argument that is passed as a variable that is not determined, without saying what the variable is, cannot be
 //! passed: the first one is reported. Nothing if there is no such argument
-static optional<MatchFailure> UnboundArgumentFailure(const FunctionSignature &sig,
-                                                     const vector<optional<Value>> &resolved,
+static optional<MatchFailure> UnboundArgumentFailure(const FunctionSignature &sig, const TypeVariable &variable,
                                                      const ArgumentLayout &layout) {
 	optional<FunctionMismatch::IncompatibleArgument> first;
 	idx_t count = 0;
 	for (idx_t param_idx = 0; param_idx < layout.GetParameterCount(); param_idx++) {
 		auto &pat = sig.GetParameter(param_idx).GetTypeName();
 		for (auto &arg : layout.GetArguments(param_idx)) {
-			if (arg.IsDefaultArgument() || IsUntyped(arg.type) || !UsesUndetermined(sig, pat, resolved)) {
+			if (arg.IsDefaultArgument() || IsUntyped(arg.type) || !pat.Contains(variable.GetName())) {
 				continue;
 			}
 			if (!first) {
@@ -662,7 +661,7 @@ static optional<MatchFailure> UnboundArgumentFailure(const FunctionSignature &si
 }
 
 //! Unify the candidates of every variable, in the order the signature declares them. A variable that neither an
-//! argument nor its default determines makes the overload no match - but a pack that nothing is passed as is empty
+//! argument nor its default determines makes the overload no match
 static Result<vector<Value>, MatchFailure> Unify(const TypeCache &cache, const FunctionSignature &sig,
                                                  const vector<vector<VariableCandidate>> &candidates,
                                                  const ArgumentLayout &layout,
@@ -707,22 +706,13 @@ static Result<vector<Value>, MatchFailure> Unify(const TypeCache &cache, const F
 			resolved.push_back(*unified);
 			continue;
 		}
-		auto unbound = UnboundArgumentFailure(sig, unified_variables, layout);
+		auto unbound = UnboundArgumentFailure(sig, variable, layout);
 		if (unbound) {
 			return Err(std::move(*unbound));
 		}
-		if (!variable.IsPack()) {
-			// Nothing says what the variable is: as far from matching as one argument that cannot be passed
-			return Err(MatchFailure {
-			    1, FunctionMismatch::TemplateUnresolved {variable.GetName().GetIdentifierName(), variable.IsValue()}});
-		}
-
-		// The pack has no candidates: it is empty: the tuple of no members, or the struct for a named pack
-		if (variable.GetMultiplicity() == TypeVariable::Multiplicity::NAMED_PACK) {
-			resolved.push_back(Value::TYPE(LogicalType::STRUCT(child_list_t<LogicalType>())));
-		} else {
-			resolved.push_back(Value::TYPE(LogicalType::TUPLE(vector<LogicalType>())));
-		}
+		// Nothing says what the variable is: as far from matching as one argument that cannot be passed
+		return Err(MatchFailure {
+		    1, FunctionMismatch::TemplateUnresolved {variable.GetName().GetIdentifierName(), variable.IsValue()}});
 	}
 
 	return std::move(resolved);
@@ -913,13 +903,10 @@ static optional<MatchFailure> CollectCandidates(const FunctionSignature &sig, co
                                                 vector<bool> &binds_type_variable) {
 	for (idx_t param_idx = 0; param_idx < layout.GetParameterCount(); param_idx++) {
 		auto arguments = layout.GetArguments(param_idx);
-		if (arguments.empty()) {
-			// A parameter that receives nothing binds nothing
-			continue;
-		}
 		auto &pat = sig.GetParameter(param_idx).GetTypeName();
 		if (pat.GetKind() == TypePattern::Kind::EXPANSION) {
-			// "*args *T", "**kwargs **KV": every argument is a member of the packs, with its name as the label
+			// "*args *T", "**kwargs **KV": every argument is a member of the packs, with its name as the label.
+			// Without arguments the packs are empty
 			auto &exp = pat.Cast<TypePatternExpansion>();
 			PackResolver pack_resolver(root, exp.packs);
 			for (auto &arg : arguments) {
